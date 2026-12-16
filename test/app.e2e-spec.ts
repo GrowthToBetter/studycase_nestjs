@@ -22,9 +22,9 @@ describe('AppController (e2e)', () => {
     await app.close();
   });
 
-  it('/api (GET)', () => {
+  it('/ (GET)', () => {
     return request(app.getHttpServer())
-      .get('/api')
+      .get('/')
       .expect(200)
       .expect('Hello World!');
   });

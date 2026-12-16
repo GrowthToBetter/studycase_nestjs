@@ -11,7 +11,7 @@ export class ErrorResponseDto {
   @ApiProperty({ example: 400 })
   status: number;
 
-  @ApiProperty({ example: null, nullable: true })
+  @ApiProperty({ type: Object, example: null, nullable: true })
   data: null;
 
   @ApiProperty({ example: 'Bad request' })

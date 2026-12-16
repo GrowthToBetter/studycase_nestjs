@@ -5,6 +5,8 @@ import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
 import { DatabaseModule } from './database/database.module';
 import { EventsModule } from './events/events.module';
+import { GatesModule } from './gates/gates.module';
+import { TicketTiersModule } from './ticket-tiers/ticket-tiers.module';
 
 @Module({
   imports: [
@@ -14,6 +16,8 @@ import { EventsModule } from './events/events.module';
     DatabaseModule,
     AuthModule,
     EventsModule,
+    TicketTiersModule,
+    GatesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
