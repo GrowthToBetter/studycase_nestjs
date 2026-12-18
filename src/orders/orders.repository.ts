@@ -18,6 +18,7 @@ import {
   inArray,
   lte,
   SQL,
+  sql,
 } from 'drizzle-orm';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
 import { DRIZZLE, DrizzleDB } from '../database/database.module';
@@ -142,6 +143,7 @@ export class OrdersRepository {
           unitPrice: number;
           subtotal: number;
           newAvailableQuota: number;
+          newStatus: 'ACTIVE' | 'INACTIVE' | 'SOLD_OUT';
         }> = [];
 
         for (const item of sortedItems) {
@@ -169,25 +171,26 @@ export class OrdersRepository {
           }
 
           const subtotal = tier.price * item.quantity;
+          const newAvailableQuota = tier.availableQuota - item.quantity;
           totalAmount += subtotal;
           preparedItems.push({
             ticketTierId: tier.id,
             quantity: item.quantity,
             unitPrice: tier.price,
             subtotal,
-            newAvailableQuota: tier.availableQuota - item.quantity,
+            newAvailableQuota,
+            newStatus: newAvailableQuota === 0 ? 'SOLD_OUT' : tier.status,
           });
         }
 
-        for (const item of preparedItems) {
-          await tx
-            .update(ticketTiers)
-            .set({
-              availableQuota: item.newAvailableQuota,
-              ...(item.newAvailableQuota === 0 ? { status: 'SOLD_OUT' } : {}),
-            })
-            .where(eq(ticketTiers.id, item.ticketTierId));
-        }
+        await this.batchUpdateTierQuotas(
+          tx,
+          preparedItems.map((item) => ({
+            id: item.ticketTierId,
+            availableQuota: item.newAvailableQuota,
+            status: item.newStatus,
+          })),
+        );
 
         const expiresAt = new Date(now.getTime() + params.ttlMinutes * 60_000);
 
@@ -263,7 +266,7 @@ export class OrdersRepository {
           .update(orders)
           .set({ status: 'EXPIRED' })
           .where(eq(orders.id, order.id));
-        return { expiredNow: true as const };
+        return { expiredNow: true as const, eventId: order.eventId };
       }
 
       if (order.status !== 'PENDING') {
@@ -307,13 +310,7 @@ export class OrdersRepository {
       return { expiredNow: false as const, order: paidOrder };
     });
 
-    if (result.expiredNow) {
-      throw new ConflictException(
-        'Order cannot be paid because it is already EXPIRED',
-      );
-    }
-
-    return result.order;
+    return result;
   }
 
   async cancelAtomic(orderId: string, user: AuthenticatedUser) {
@@ -342,6 +339,7 @@ export class OrdersRepository {
         .where(eq(orders.id, order.id))
         .returning({
           id: orders.id,
+          eventId: orders.eventId,
           orderCode: orders.orderCode,
           status: orders.status,
           updatedAt: orders.updatedAt,
@@ -351,17 +349,17 @@ export class OrdersRepository {
     });
   }
 
-  async expireOverdueOrders(limit = 50): Promise<number> {
+  async expireOverdueOrders(limit = 50): Promise<string[]> {
     return this.db.transaction(async (tx) => {
       const now = new Date();
       const overdue = await tx
-        .select({ id: orders.id })
+        .select({ id: orders.id, eventId: orders.eventId })
         .from(orders)
         .where(and(eq(orders.status, 'PENDING'), lte(orders.expiresAt, now)))
         .limit(limit)
         .for('update', { skipLocked: true });
 
-      if (overdue.length === 0) return 0;
+      if (overdue.length === 0) return [];
 
       const orderIds = overdue.map((o) => o.id);
       const items = await tx
@@ -379,7 +377,7 @@ export class OrdersRepository {
         .set({ status: 'EXPIRED' })
         .where(inArray(orders.id, orderIds));
 
-      return orderIds.length;
+      return overdue.map((o) => o.eventId);
     });
   }
 
@@ -502,22 +500,59 @@ export class OrdersRepository {
       .orderBy(asc(ticketTiers.id))
       .for('update');
 
-    for (const tier of lockedTiers) {
+    const updates = lockedTiers.map((tier) => {
       const releaseQty = qtyByTier.get(tier.id) ?? 0;
       const newAvailable = Math.min(
         tier.totalQuota,
         tier.availableQuota + releaseQty,
       );
-      await tx
-        .update(ticketTiers)
-        .set({
-          availableQuota: newAvailable,
-          ...(tier.status === 'SOLD_OUT' && newAvailable > 0
-            ? { status: 'ACTIVE' }
-            : {}),
-        })
-        .where(eq(ticketTiers.id, tier.id));
-    }
+      return {
+        id: tier.id,
+        availableQuota: newAvailable,
+        status:
+          tier.status === 'SOLD_OUT' && newAvailable > 0
+            ? ('ACTIVE' as const)
+            : tier.status,
+      };
+    });
+
+    await this.batchUpdateTierQuotas(tx, updates);
+  }
+
+  private async batchUpdateTierQuotas(
+    tx: Parameters<Parameters<DrizzleDB['transaction']>[0]>[0],
+    updates: Array<{
+      id: string;
+      availableQuota: number;
+      status: 'ACTIVE' | 'INACTIVE' | 'SOLD_OUT';
+    }>,
+  ): Promise<void> {
+    if (updates.length === 0) return;
+
+    const quotaCases = sql.join(
+      updates.map((u) => sql`WHEN ${u.id}::uuid THEN ${u.availableQuota}::int`),
+      sql` `,
+    );
+    const statusCases = sql.join(
+      updates.map(
+        (u) =>
+          sql`WHEN ${u.id}::uuid THEN ${u.status}::event_ticket.ticket_tier_status`,
+      ),
+      sql` `,
+    );
+
+    await tx
+      .update(ticketTiers)
+      .set({
+        availableQuota: sql`CASE ${ticketTiers.id} ${quotaCases} END`,
+        status: sql`CASE ${ticketTiers.id} ${statusCases} END`,
+      })
+      .where(
+        inArray(
+          ticketTiers.id,
+          updates.map((u) => u.id),
+        ),
+      );
   }
 
   private async assertCanAccessOrder(

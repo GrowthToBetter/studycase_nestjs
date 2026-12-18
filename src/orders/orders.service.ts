@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -8,6 +9,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { CacheService } from '../cache/cache.service';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
 import { EventsRepository } from '../events/events.repository';
 import { CreateOrderDto } from './dto/create-order.dto';
@@ -23,6 +25,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly ordersRepository: OrdersRepository,
     private readonly eventsRepository: EventsRepository,
+    private readonly cacheService: CacheService,
     private readonly configService: ConfigService,
   ) {}
 
@@ -77,7 +80,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       this.configService.get<string>('ORDER_TTL_MINUTES') ?? 15,
     );
 
-    const { order } = await this.ordersRepository.createAtomic({
+    const { order, replayed } = await this.ordersRepository.createAtomic({
       userId: user.id,
       eventId: dto.eventId,
       idempotencyKey: key,
@@ -85,16 +88,30 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       ttlMinutes,
     });
 
+    if (!replayed) {
+      await this.cacheService.invalidateEventDashboard(dto.eventId);
+    }
+
     return order;
   }
 
   async pay(orderId: string, user: AuthenticatedUser, dto: PayOrderDto) {
-    const paid = await this.ordersRepository.payAtomic({
+    const result = await this.ordersRepository.payAtomic({
       orderId,
       user,
       paymentMethod: dto.paymentMethod,
       paymentReference: dto.paymentReference,
     });
+
+    if (result.expiredNow) {
+      await this.cacheService.invalidateEventDashboard(result.eventId);
+      throw new ConflictException(
+        'Order cannot be paid because it is already EXPIRED',
+      );
+    }
+
+    const paid = result.order;
+    await this.cacheService.invalidateEventDashboard(paid.eventId);
 
     return {
       id: paid.id,
@@ -165,10 +182,21 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async cancel(orderId: string, user: AuthenticatedUser) {
-    return this.ordersRepository.cancelAtomic(orderId, user);
+    const cancelled = await this.ordersRepository.cancelAtomic(orderId, user);
+    await this.cacheService.invalidateEventDashboard(cancelled.eventId);
+    return {
+      id: cancelled.id,
+      orderCode: cancelled.orderCode,
+      status: cancelled.status,
+      updatedAt: cancelled.updatedAt,
+    };
   }
 
   async expireOverdueOrders(): Promise<number> {
-    return this.ordersRepository.expireOverdueOrders();
+    const eventIds = await this.ordersRepository.expireOverdueOrders();
+    if (eventIds.length > 0) {
+      await this.cacheService.invalidateEventDashboards(eventIds);
+    }
+    return eventIds.length;
   }
 }
