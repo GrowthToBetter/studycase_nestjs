@@ -6,16 +6,11 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
+import { hasPgCode } from '../common/utils/pg-error.util';
 import { CreateEventDto } from './dto/create-event.dto';
 import { ListEventsQueryDto } from './dto/list-events-query.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
 import { EventsRepository } from './events.repository';
-
-function isForeignKeyViolation(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) return false;
-  const e = err as { code?: string; cause?: { code?: string } };
-  return e.code === '23503' || e.cause?.code === '23503';
-}
 
 @Injectable()
 export class EventsService {
@@ -104,7 +99,7 @@ export class EventsService {
       await this.eventsRepository.deleteById(id);
       return { id };
     } catch (err) {
-      if (isForeignKeyViolation(err)) {
+      if (hasPgCode(err, '23503')) {
         throw new ConflictException(
           'Cannot delete event that still has related orders or records',
         );

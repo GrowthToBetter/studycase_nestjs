@@ -103,8 +103,11 @@ export class CheckinsController {
     description: 'Forbidden: requires ADMIN, ORGANIZER, or STAFF role',
     type: ErrorResponseDto,
   })
-  async findLogs(@Query() query: ListCheckinLogsQueryDto) {
-    const { items, paging } = await this.checkinsService.findLogs(query);
+  async findLogs(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ListCheckinLogsQueryDto,
+  ) {
+    const { items, paging } = await this.checkinsService.findLogs(user, query);
     return okPaginated(
       items,
       paging,

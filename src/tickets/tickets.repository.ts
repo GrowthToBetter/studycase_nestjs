@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, count, desc, eq, gte, lte, SQL } from 'drizzle-orm';
+import { and, count, desc, eq, exists, gte, lte, SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../database/database.module';
-import { tickets } from '../database/schema';
+import { events, tickets } from '../database/schema';
 import { TicketStatus } from './dto/list-tickets-query.dto';
 
 @Injectable()
@@ -12,6 +12,7 @@ export class TicketsRepository {
     page: number;
     size: number;
     userId?: string;
+    organizerId?: string;
     eventId?: string;
     orderId?: string;
     status?: TicketStatus;
@@ -24,6 +25,21 @@ export class TicketsRepository {
     const conditions: SQL[] = [];
 
     if (params.userId) conditions.push(eq(tickets.userId, params.userId));
+    if (params.organizerId) {
+      conditions.push(
+        exists(
+          this.db
+            .select({ id: events.id })
+            .from(events)
+            .where(
+              and(
+                eq(events.id, tickets.eventId),
+                eq(events.organizerId, params.organizerId),
+              ),
+            ),
+        ),
+      );
+    }
     if (params.eventId) conditions.push(eq(tickets.eventId, params.eventId));
     if (params.orderId) conditions.push(eq(tickets.orderId, params.orderId));
     if (params.status) conditions.push(eq(tickets.status, params.status));

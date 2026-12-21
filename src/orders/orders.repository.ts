@@ -21,6 +21,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
+import { hasPgCode } from '../common/utils/pg-error.util';
 import { DRIZZLE, DrizzleDB } from '../database/database.module';
 import {
   events,
@@ -30,12 +31,6 @@ import {
   ticketTiers,
 } from '../database/schema';
 import { OrderStatus } from './dto/list-orders-query.dto';
-
-function hasPgCode(err: unknown, code: string): boolean {
-  if (typeof err !== 'object' || err === null) return false;
-  const e = err as { code?: string; cause?: { code?: string } };
-  return e.code === code || e.cause?.code === code;
-}
 
 function generateCode(prefix: string): string {
   const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -385,6 +380,7 @@ export class OrdersRepository {
     page: number;
     size: number;
     userId?: string;
+    organizerId?: string;
     eventId?: string;
     status?: OrderStatus;
     tierId?: string;
@@ -395,6 +391,21 @@ export class OrdersRepository {
     const conditions: SQL[] = [];
 
     if (params.userId) conditions.push(eq(orders.userId, params.userId));
+    if (params.organizerId) {
+      conditions.push(
+        exists(
+          this.db
+            .select({ id: events.id })
+            .from(events)
+            .where(
+              and(
+                eq(events.id, orders.eventId),
+                eq(events.organizerId, params.organizerId),
+              ),
+            ),
+        ),
+      );
+    }
     if (params.eventId) conditions.push(eq(orders.eventId, params.eventId));
     if (params.status) conditions.push(eq(orders.status, params.status));
     if (params.startDate) {

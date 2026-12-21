@@ -55,6 +55,7 @@ export const orders = eventTicketSchema.table(
       table.createdAt,
     ),
     index('idx_orders_user_created').on(table.userId, table.createdAt),
+    index('idx_orders_status_created').on(table.status, table.createdAt),
     index('idx_orders_status_expires').on(table.status, table.expiresAt),
   ],
 );

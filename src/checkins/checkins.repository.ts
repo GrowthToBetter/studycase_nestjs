@@ -1,5 +1,11 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, count, desc, eq, gte, lte, SQL } from 'drizzle-orm';
+import {
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { and, count, desc, eq, exists, gte, lte, SQL } from 'drizzle-orm';
+import { UserRole } from '../common/decorators/auth.decorators';
 import { DRIZZLE, DrizzleDB } from '../database/database.module';
 import {
   checkinAuditLogs,
@@ -43,16 +49,26 @@ export class CheckinsRepository {
     gateId: string;
     ticketCode: string;
     scannedBy: string;
+    scannerRole: UserRole;
   }): Promise<ScanAtomicResult> {
     return this.db.transaction(async (tx) => {
       const [event] = await tx
-        .select({ id: events.id })
+        .select({ id: events.id, organizerId: events.organizerId })
         .from(events)
         .where(eq(events.id, params.eventId))
         .limit(1);
 
       if (!event) {
         throw new NotFoundException('Event not found');
+      }
+
+      if (
+        params.scannerRole === 'ORGANIZER' &&
+        event.organizerId !== params.scannedBy
+      ) {
+        throw new ForbiddenException(
+          'Forbidden: you do not have permission to scan tickets for this event',
+        );
       }
 
       const [gate] = await tx
@@ -194,6 +210,7 @@ export class CheckinsRepository {
   async findLogsPaginated(params: {
     page: number;
     size: number;
+    organizerId?: string;
     eventId?: string;
     status?: CheckinStatus;
     tierId?: string;
@@ -204,6 +221,21 @@ export class CheckinsRepository {
     const offset = (params.page - 1) * params.size;
     const conditions: SQL[] = [];
 
+    if (params.organizerId) {
+      conditions.push(
+        exists(
+          this.db
+            .select({ id: events.id })
+            .from(events)
+            .where(
+              and(
+                eq(events.id, checkinAuditLogs.eventId),
+                eq(events.organizerId, params.organizerId),
+              ),
+            ),
+        ),
+      );
+    }
     if (params.eventId) {
       conditions.push(eq(checkinAuditLogs.eventId, params.eventId));
     }

@@ -33,6 +33,7 @@ export class TicketsService {
       page,
       size,
       userId: user.role === 'ATTENDEE' ? user.id : undefined,
+      organizerId: user.role === 'ORGANIZER' ? user.id : undefined,
       eventId: query.eventId,
       orderId: query.orderId,
       status: query.status,

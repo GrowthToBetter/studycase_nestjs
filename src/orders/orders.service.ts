@@ -21,6 +21,7 @@ import { OrdersRepository } from './orders.repository';
 export class OrdersService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(OrdersService.name);
   private expirationTimer?: NodeJS.Timeout;
+  private isSweeping = false;
 
   constructor(
     private readonly ordersRepository: OrdersRepository,
@@ -35,11 +36,17 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     );
     if (intervalMs > 0) {
       this.expirationTimer = setInterval(() => {
-        void this.expireOverdueOrders().catch((err: unknown) => {
-          this.logger.error(
-            err instanceof Error ? err.message : 'Order expiry sweep failed',
-          );
-        });
+        if (this.isSweeping) return;
+        this.isSweeping = true;
+        void this.expireOverdueOrders()
+          .catch((err: unknown) => {
+            this.logger.error(
+              err instanceof Error ? err.message : 'Order expiry sweep failed',
+            );
+          })
+          .finally(() => {
+            this.isSweeping = false;
+          });
       }, intervalMs);
       this.expirationTimer.unref();
     }
@@ -140,6 +147,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       page,
       size,
       userId: user.role === 'ATTENDEE' ? user.id : undefined,
+      organizerId: user.role === 'ORGANIZER' ? user.id : undefined,
       eventId: query.eventId,
       status: query.status,
       tierId: query.tierId,

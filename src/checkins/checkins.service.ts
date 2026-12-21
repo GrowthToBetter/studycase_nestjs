@@ -24,6 +24,7 @@ export class CheckinsService {
       gateId: dto.gateId,
       ticketCode: dto.ticketCode.trim(),
       scannedBy: user.id,
+      scannerRole: user.role,
     });
 
     if (result.outcome === 'SUCCESS') {
@@ -42,7 +43,7 @@ export class CheckinsService {
     throw new UnprocessableEntityException(result.message);
   }
 
-  async findLogs(query: ListCheckinLogsQueryDto) {
+  async findLogs(user: AuthenticatedUser, query: ListCheckinLogsQueryDto) {
     const startDate = query.startDate ? new Date(query.startDate) : undefined;
     const endDate = query.endDate ? new Date(query.endDate) : undefined;
 
@@ -59,6 +60,7 @@ export class CheckinsService {
       {
         page,
         size,
+        organizerId: user.role === 'ORGANIZER' ? user.id : undefined,
         eventId: query.eventId,
         status: query.status,
         tierId: query.tierId,

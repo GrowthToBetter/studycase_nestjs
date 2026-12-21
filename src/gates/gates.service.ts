@@ -5,17 +5,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
+import { hasPgCode } from '../common/utils/pg-error.util';
 import { EventsRepository } from '../events/events.repository';
 import { CreateGateDto } from './dto/create-gate.dto';
 import { ListGatesQueryDto } from './dto/list-gates-query.dto';
 import { UpdateGateDto } from './dto/update-gate.dto';
 import { GatesRepository } from './gates.repository';
-
-function hasPgCode(err: unknown, code: string): boolean {
-  if (typeof err !== 'object' || err === null) return false;
-  const e = err as { code?: string; cause?: { code?: string } };
-  return e.code === code || e.cause?.code === code;
-}
 
 @Injectable()
 export class GatesService {

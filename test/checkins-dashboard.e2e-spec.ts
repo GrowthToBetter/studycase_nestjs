@@ -38,6 +38,7 @@ describe('Check-in & Dashboard API (e2e)', () => {
   const createdEventIds: string[] = [];
 
   let organizerToken = '';
+  let otherOrgToken = '';
   let staffToken = '';
   let attendeeToken = '';
   let eventId = '';
@@ -73,11 +74,13 @@ describe('Check-in & Dashboard API (e2e)', () => {
     db = app.get<DrizzleDB>(DRIZZLE);
     ordersService = app.get<OrdersService>(OrdersService);
 
-    [organizerToken, staffToken, attendeeToken] = await Promise.all([
-      registerAndLogin(`e2e-cd-org-${runId}@example.com`, 'ORGANIZER'),
-      registerAndLogin(`e2e-cd-staff-${runId}@example.com`, 'STAFF'),
-      registerAndLogin(`e2e-cd-att-${runId}@example.com`, 'ATTENDEE'),
-    ]);
+    [organizerToken, otherOrgToken, staffToken, attendeeToken] =
+      await Promise.all([
+        registerAndLogin(`e2e-cd-org-${runId}@example.com`, 'ORGANIZER'),
+        registerAndLogin(`e2e-cd-org2-${runId}@example.com`, 'ORGANIZER'),
+        registerAndLogin(`e2e-cd-staff-${runId}@example.com`, 'STAFF'),
+        registerAndLogin(`e2e-cd-att-${runId}@example.com`, 'ATTENDEE'),
+      ]);
 
     const eventRes = await request(app.getHttpServer())
       .post('/api/events')
@@ -404,5 +407,35 @@ describe('Check-in & Dashboard API (e2e)', () => {
       (dashAfterScan.body as ApiBody<{ tickets: { checkedIn: number } }>).data
         .tickets.checkedIn,
     ).toBe(3);
+  });
+
+  it('scopes Organizer reads and scans strictly to their own events (anti-IDOR)', async () => {
+    const [ordersRes, ticketsRes, logsRes] = await Promise.all([
+      request(app.getHttpServer())
+        .get('/api/orders')
+        .set('Authorization', `Bearer ${otherOrgToken}`)
+        .query({ eventId })
+        .expect(200),
+      request(app.getHttpServer())
+        .get('/api/tickets')
+        .set('Authorization', `Bearer ${otherOrgToken}`)
+        .query({ eventId })
+        .expect(200),
+      request(app.getHttpServer())
+        .get('/api/checkins/logs')
+        .set('Authorization', `Bearer ${otherOrgToken}`)
+        .query({ eventId })
+        .expect(200),
+    ]);
+
+    expect((ordersRes.body as ApiBody<unknown[]>).data).toHaveLength(0);
+    expect((ticketsRes.body as ApiBody<unknown[]>).data).toHaveLength(0);
+    expect((logsRes.body as ApiBody<unknown[]>).data).toHaveLength(0);
+
+    await request(app.getHttpServer())
+      .post('/api/checkins/scan')
+      .set('Authorization', `Bearer ${otherOrgToken}`)
+      .send({ eventId, gateId: activeGateId, ticketCode: ticketCode1 })
+      .expect(403);
   });
 });

@@ -6,17 +6,12 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
+import { hasPgCode } from '../common/utils/pg-error.util';
 import { EventsRepository } from '../events/events.repository';
 import { CreateTicketTierDto } from './dto/create-ticket-tier.dto';
 import { ListTicketTiersQueryDto } from './dto/list-ticket-tiers-query.dto';
 import { UpdateTicketTierDto } from './dto/update-ticket-tier.dto';
 import { TicketTiersRepository } from './ticket-tiers.repository';
-
-function hasPgCode(err: unknown, code: string): boolean {
-  if (typeof err !== 'object' || err === null) return false;
-  const e = err as { code?: string; cause?: { code?: string } };
-  return e.code === code || e.cause?.code === code;
-}
 
 @Injectable()
 export class TicketTiersService {

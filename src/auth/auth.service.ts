@@ -8,15 +8,10 @@ import * as bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
 import { hashToken } from '../common/guards/auth.guard';
+import { hasPgCode } from '../common/utils/pg-error.util';
 import { AuthRepository } from './auth.repository';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
-
-function isUniqueViolation(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) return false;
-  const e = err as { code?: string; cause?: { code?: string } };
-  return e.code === '23505' || e.cause?.code === '23505';
-}
 
 @Injectable()
 export class AuthService {
@@ -37,7 +32,7 @@ export class AuthService {
         role: dto.role ?? 'ATTENDEE',
       });
     } catch (err) {
-      if (isUniqueViolation(err)) {
+      if (hasPgCode(err, '23505')) {
         throw new ConflictException('User with this email already exists');
       }
       throw err;

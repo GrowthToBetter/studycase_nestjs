@@ -43,6 +43,7 @@ export const checkinAuditLogs = eventTicketSchema.table(
   },
   (table) => [
     index('idx_checkin_logs_event_scanned').on(table.eventId, table.scannedAt),
+    index('idx_checkin_logs_status_scanned').on(table.status, table.scannedAt),
     index('idx_checkin_logs_event_status_scanned').on(
       table.eventId,
       table.status,

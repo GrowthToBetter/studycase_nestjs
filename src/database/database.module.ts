@@ -1,4 +1,4 @@
-import { Global, Inject, Module, OnModuleDestroy } from '@nestjs/common';
+import { Global, Inject, Logger, Module, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
@@ -14,10 +14,19 @@ export type DrizzleDB = NodePgDatabase<typeof schema>;
     {
       provide: PG_POOL,
       inject: [ConfigService],
-      useFactory: (config: ConfigService): Pool =>
-        new Pool({
+      useFactory: (config: ConfigService): Pool => {
+        const logger = new Logger(DatabaseModule.name);
+        const pool = new Pool({
           connectionString: config.getOrThrow<string>('DATABASE_URL'),
-        }),
+          max: 20,
+          idleTimeoutMillis: 30_000,
+          connectionTimeoutMillis: 10_000,
+        });
+        pool.on('error', (err) => {
+          logger.error(`Unexpected PG pool error: ${err.message}`);
+        });
+        return pool;
+      },
     },
     {
       provide: DRIZZLE,

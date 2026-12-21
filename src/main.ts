@@ -5,6 +5,7 @@ import { configureApp } from './common/setup-app';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  app.enableShutdownHooks();
   configureApp(app);
 
   const swaggerConfig = new DocumentBuilder()

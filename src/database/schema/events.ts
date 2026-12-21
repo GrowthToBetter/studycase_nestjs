@@ -33,5 +33,6 @@ export const events = eventTicketSchema.table(
   (table) => [
     index('idx_events_organizer_id').on(table.organizerId),
     index('idx_events_status_start_at').on(table.status, table.startAt),
+    index('idx_events_created_at').on(table.createdAt),
   ],
 );

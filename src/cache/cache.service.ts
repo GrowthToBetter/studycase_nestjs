@@ -3,12 +3,14 @@ import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 
 const MAX_MEMORY_ENTRIES = 500;
+const MEMORY_PRUNE_INTERVAL_MS = 60_000;
 
 @Injectable()
 export class CacheService implements OnModuleDestroy {
   private readonly logger = new Logger(CacheService.name);
   private readonly redis: Redis | null;
   private redisAvailable: boolean;
+  private readonly pruneTimer: NodeJS.Timeout;
   private readonly memoryStore = new Map<
     string,
     { value: string; expiresAt: number }
@@ -39,9 +41,16 @@ export class CacheService implements OnModuleDestroy {
       this.redis = null;
       this.redisAvailable = false;
     }
+
+    this.pruneTimer = setInterval(() => {
+      this.pruneExpiredEntries();
+    }, MEMORY_PRUNE_INTERVAL_MS);
+    this.pruneTimer.unref();
   }
 
   async onModuleDestroy(): Promise<void> {
+    clearInterval(this.pruneTimer);
+    this.memoryStore.clear();
     if (this.redis) {
       try {
         await this.redis.quit();
@@ -151,13 +160,17 @@ export class CacheService implements OnModuleDestroy {
     });
   }
 
-  private pruneMemoryStore(): void {
+  private pruneExpiredEntries(): void {
     const now = Date.now();
     for (const [k, entry] of this.memoryStore.entries()) {
       if (now > entry.expiresAt) {
         this.memoryStore.delete(k);
       }
     }
+  }
+
+  private pruneMemoryStore(): void {
+    this.pruneExpiredEntries();
 
     while (this.memoryStore.size >= MAX_MEMORY_ENTRIES) {
       const first = this.memoryStore.keys().next();
