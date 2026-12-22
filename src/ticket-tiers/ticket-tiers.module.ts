@@ -9,5 +9,6 @@ import { TicketTiersService } from './ticket-tiers.service';
   imports: [AuthModule, EventsModule],
   controllers: [TicketTiersController],
   providers: [TicketTiersRepository, TicketTiersService],
+  exports: [TicketTiersRepository],
 })
 export class TicketTiersModule {}

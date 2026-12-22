@@ -256,12 +256,16 @@ export class OrdersRepository {
       const now = new Date();
 
       if (order.status === 'PENDING' && order.expiresAt <= now) {
-        await this.releaseOrderQuota(tx, order.id);
+        const releasedItems = await this.releaseOrderQuota(tx, order.id);
         await tx
           .update(orders)
           .set({ status: 'EXPIRED' })
           .where(eq(orders.id, order.id));
-        return { expiredNow: true as const, eventId: order.eventId };
+        return {
+          expiredNow: true as const,
+          eventId: order.eventId,
+          releasedItems,
+        };
       }
 
       if (order.status !== 'PENDING') {
@@ -326,7 +330,7 @@ export class OrdersRepository {
         throw new ConflictException('Only PENDING orders can be cancelled');
       }
 
-      await this.releaseOrderQuota(tx, order.id);
+      const releasedItems = await this.releaseOrderQuota(tx, order.id);
 
       const [cancelled] = await tx
         .update(orders)
@@ -340,11 +344,14 @@ export class OrdersRepository {
           updatedAt: orders.updatedAt,
         });
 
-      return cancelled;
+      return { cancelled, releasedItems };
     });
   }
 
-  async expireOverdueOrders(limit = 50): Promise<string[]> {
+  async expireOverdueOrders(limit = 50): Promise<{
+    eventIds: string[];
+    releasedItems: Array<{ ticketTierId: string; quantity: number }>;
+  }> {
     return this.db.transaction(async (tx) => {
       const now = new Date();
       const overdue = await tx
@@ -354,7 +361,7 @@ export class OrdersRepository {
         .limit(limit)
         .for('update', { skipLocked: true });
 
-      if (overdue.length === 0) return [];
+      if (overdue.length === 0) return { eventIds: [], releasedItems: [] };
 
       const orderIds = overdue.map((o) => o.id);
       const items = await tx
@@ -372,7 +379,10 @@ export class OrdersRepository {
         .set({ status: 'EXPIRED' })
         .where(inArray(orders.id, orderIds));
 
-      return overdue.map((o) => o.eventId);
+      return {
+        eventIds: overdue.map((o) => o.eventId),
+        releasedItems: items,
+      };
     });
   }
 
@@ -477,7 +487,7 @@ export class OrdersRepository {
   private async releaseOrderQuota(
     tx: Parameters<Parameters<DrizzleDB['transaction']>[0]>[0],
     orderId: string,
-  ): Promise<void> {
+  ): Promise<Array<{ ticketTierId: string; quantity: number }>> {
     const items = await tx
       .select({
         ticketTierId: orderItems.ticketTierId,
@@ -487,6 +497,7 @@ export class OrdersRepository {
       .where(eq(orderItems.orderId, orderId));
 
     await this.restoreQuotaBatch(tx, items);
+    return items;
   }
 
   private async restoreQuotaBatch(

@@ -7,6 +7,7 @@ import { orders } from './orders';
 import { ticketTiers } from './ticket-tiers';
 import { tickets } from './tickets';
 import { users } from './users';
+import { waitlistEntries } from './waitlist-entries';
 
 export * from './pg-schema';
 export * from './users';
@@ -17,12 +18,14 @@ export * from './orders';
 export * from './order-items';
 export * from './tickets';
 export * from './checkin-audit-logs';
+export * from './waitlist-entries';
 
 export const usersRelations = relations(users, ({ many }) => ({
   events: many(events),
   orders: many(orders),
   tickets: many(tickets),
   scannedCheckinLogs: many(checkinAuditLogs),
+  waitlistEntries: many(waitlistEntries),
 }));
 
 export const eventsRelations = relations(events, ({ one, many }) => ({
@@ -35,6 +38,7 @@ export const eventsRelations = relations(events, ({ one, many }) => ({
   orders: many(orders),
   tickets: many(tickets),
   checkinAuditLogs: many(checkinAuditLogs),
+  waitlistEntries: many(waitlistEntries),
 }));
 
 export const ticketTiersRelations = relations(ticketTiers, ({ one, many }) => ({
@@ -45,6 +49,7 @@ export const ticketTiersRelations = relations(ticketTiers, ({ one, many }) => ({
   orderItems: many(orderItems),
   tickets: many(tickets),
   checkinAuditLogs: many(checkinAuditLogs),
+  waitlistEntries: many(waitlistEntries),
 }));
 
 export const gatesRelations = relations(gates, ({ one, many }) => ({
@@ -130,6 +135,24 @@ export const checkinAuditLogsRelations = relations(
     }),
     scanner: one(users, {
       fields: [checkinAuditLogs.scannedBy],
+      references: [users.id],
+    }),
+  }),
+);
+
+export const waitlistEntriesRelations = relations(
+  waitlistEntries,
+  ({ one }) => ({
+    event: one(events, {
+      fields: [waitlistEntries.eventId],
+      references: [events.id],
+    }),
+    ticketTier: one(ticketTiers, {
+      fields: [waitlistEntries.ticketTierId],
+      references: [ticketTiers.id],
+    }),
+    user: one(users, {
+      fields: [waitlistEntries.userId],
       references: [users.id],
     }),
   }),

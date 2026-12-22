@@ -22,6 +22,13 @@
       "when": 1797838456539,
       "tag": "0002_add_missing_filter_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797915301216,
+      "tag": "0003_add_waitlist_entries",
+      "breakpoints": true
     }
   ]
 }

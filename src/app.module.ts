@@ -14,6 +14,7 @@ import { GatesModule } from './gates/gates.module';
 import { OrdersModule } from './orders/orders.module';
 import { TicketTiersModule } from './ticket-tiers/ticket-tiers.module';
 import { TicketsModule } from './tickets/tickets.module';
+import { WaitlistModule } from './waitlist/waitlist.module';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { TicketsModule } from './tickets/tickets.module';
     TicketsModule,
     CheckinsModule,
     DashboardModule,
+    WaitlistModule,
   ],
   controllers: [AppController],
   providers: [

@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { CacheService } from '../cache/cache.service';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
 import { EventsRepository } from '../events/events.repository';
+import { WaitlistService } from '../waitlist/waitlist.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { PayOrderDto } from './dto/pay-order.dto';
@@ -27,6 +28,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     private readonly ordersRepository: OrdersRepository,
     private readonly eventsRepository: EventsRepository,
     private readonly cacheService: CacheService,
+    private readonly waitlistService: WaitlistService,
     private readonly configService: ConfigService,
   ) {}
 
@@ -112,6 +114,9 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
 
     if (result.expiredNow) {
       await this.cacheService.invalidateEventDashboard(result.eventId);
+      this.waitlistService.enqueueQuotaReleaseNotifications(
+        result.releasedItems,
+      );
       throw new ConflictException(
         'Order cannot be paid because it is already EXPIRED',
       );
@@ -190,8 +195,10 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async cancel(orderId: string, user: AuthenticatedUser) {
-    const cancelled = await this.ordersRepository.cancelAtomic(orderId, user);
+    const { cancelled, releasedItems } =
+      await this.ordersRepository.cancelAtomic(orderId, user);
     await this.cacheService.invalidateEventDashboard(cancelled.eventId);
+    this.waitlistService.enqueueQuotaReleaseNotifications(releasedItems);
     return {
       id: cancelled.id,
       orderCode: cancelled.orderCode,
@@ -201,9 +208,11 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async expireOverdueOrders(): Promise<number> {
-    const eventIds = await this.ordersRepository.expireOverdueOrders();
+    const { eventIds, releasedItems } =
+      await this.ordersRepository.expireOverdueOrders();
     if (eventIds.length > 0) {
       await this.cacheService.invalidateEventDashboards(eventIds);
+      this.waitlistService.enqueueQuotaReleaseNotifications(releasedItems);
     }
     return eventIds.length;
   }
