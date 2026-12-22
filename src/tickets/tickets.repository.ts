@@ -63,6 +63,7 @@ export class TicketsRepository {
         .select({
           id: tickets.id,
           ticketCode: tickets.ticketCode,
+          qrPayload: tickets.qrPayload,
           orderId: tickets.orderId,
           orderItemId: tickets.orderItemId,
           eventId: tickets.eventId,

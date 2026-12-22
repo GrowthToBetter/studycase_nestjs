@@ -10,8 +10,11 @@ export const checkinStatusEnum = eventTicketSchema.enum('checkin_status', [
   'SUCCESS',
   'ALREADY_CHECKED_IN',
   'INVALID_TICKET',
+  'INVALID_QR',
   'TICKET_CANCELLED',
+  'TICKET_REVOKED',
   'WRONG_EVENT',
+  'WRONG_GATE',
   'GATE_INACTIVE',
 ]);
 

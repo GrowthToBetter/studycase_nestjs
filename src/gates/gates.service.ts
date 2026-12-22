@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -7,6 +8,10 @@ import {
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
 import { hasPgCode } from '../common/utils/pg-error.util';
 import { EventsRepository } from '../events/events.repository';
+import {
+  AssignGateStaffDto,
+  AssignGateTiersDto,
+} from './dto/assign-gate.dto';
 import { CreateGateDto } from './dto/create-gate.dto';
 import { ListGatesQueryDto } from './dto/list-gates-query.dto';
 import { UpdateGateDto } from './dto/update-gate.dto';
@@ -107,6 +112,57 @@ export class GatesService {
       }
       throw err;
     }
+  }
+
+  async assignTiers(
+    eventId: string,
+    gateId: string,
+    user: AuthenticatedUser,
+    dto: AssignGateTiersDto,
+  ) {
+    await this.assertEventManageable(eventId, user);
+    const gate = await this.gatesRepository.findByIdAndEventId(gateId, eventId);
+    if (!gate) {
+      throw new NotFoundException('Gate not found');
+    }
+
+    const assigned = await this.gatesRepository.replaceAllowedTiers(
+      gateId,
+      eventId,
+      dto.ticketTierIds,
+    );
+    if (dto.ticketTierIds.length > 0 && assigned.length === 0) {
+      throw new BadRequestException(
+        'One or more ticketTierIds do not belong to this event',
+      );
+    }
+
+    return { gateId, ticketTierIds: assigned };
+  }
+
+  async assignStaff(
+    eventId: string,
+    gateId: string,
+    user: AuthenticatedUser,
+    dto: AssignGateStaffDto,
+  ) {
+    await this.assertEventManageable(eventId, user);
+    const gate = await this.gatesRepository.findByIdAndEventId(gateId, eventId);
+    if (!gate) {
+      throw new NotFoundException('Gate not found');
+    }
+
+    const assigned = await this.gatesRepository.replaceAssignedStaff(
+      gateId,
+      dto.staffIds,
+    );
+    if (assigned === null) {
+      throw new BadRequestException(
+        'One or more staffIds do not exist or do not have STAFF role',
+      );
+    }
+
+    return { gateId, staffIds: assigned };
   }
 
   private async assertEventManageable(

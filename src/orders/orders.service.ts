@@ -7,15 +7,22 @@ import {
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CacheService } from '../cache/cache.service';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
+import {
+  getQrSecret,
+  getWebhookSecret,
+  verifyWebhookSignature,
+} from '../common/utils/crypto.util';
 import { EventsRepository } from '../events/events.repository';
 import { WaitlistService } from '../waitlist/waitlist.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { PayOrderDto } from './dto/pay-order.dto';
+import { PaymentWebhookDto } from './dto/payment-webhook.dto';
 import { OrdersRepository } from './orders.repository';
 
 @Injectable()
@@ -105,9 +112,59 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async pay(orderId: string, user: AuthenticatedUser, dto: PayOrderDto) {
+    const qrSecret = getQrSecret(this.configService.get<string>('QR_SECRET'));
     const result = await this.ordersRepository.payAtomic({
       orderId,
       user,
+      qrSecret,
+      paymentMethod: dto.paymentMethod,
+      paymentReference: dto.paymentReference,
+    });
+
+    if (result.expiredNow) {
+      await this.cacheService.invalidateEventDashboard(result.eventId);
+      this.waitlistService.enqueueQuotaReleaseNotifications(
+        result.releasedItems,
+      );
+      throw new ConflictException(
+        'Order cannot be paid because it is already EXPIRED',
+      );
+    }
+
+    const paid = result.order;
+    await this.cacheService.invalidateEventDashboard(paid.eventId);
+
+    return {
+      id: paid.id,
+      orderCode: paid.orderCode,
+      status: paid.status,
+      totalAmount: paid.totalAmount,
+      paidAt: paid.paidAt,
+      updatedAt: paid.updatedAt,
+    };
+  }
+
+  async handlePaymentWebhook(
+    signature: string | undefined,
+    dto: PaymentWebhookDto,
+  ) {
+    const webhookSecret = getWebhookSecret(
+      this.configService.get<string>('WEBHOOK_SECRET'),
+    );
+    const canonicalPayload = JSON.stringify({
+      orderId: dto.orderId,
+      paymentMethod: dto.paymentMethod ?? null,
+      paymentReference: dto.paymentReference ?? null,
+    });
+
+    if (!verifyWebhookSignature(canonicalPayload, signature, webhookSecret)) {
+      throw new UnauthorizedException('Invalid webhook signature');
+    }
+
+    const qrSecret = getQrSecret(this.configService.get<string>('QR_SECRET'));
+    const result = await this.ordersRepository.payAtomic({
+      orderId: dto.orderId,
+      qrSecret,
       paymentMethod: dto.paymentMethod,
       paymentReference: dto.paymentReference,
     });

@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -27,6 +28,10 @@ import {
 import { ErrorResponseDto, ok } from '../common/dto/api-response.dto';
 import { AuthGuard } from '../common/guards/auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import {
+  AssignGateStaffDto,
+  AssignGateTiersDto,
+} from './dto/assign-gate.dto';
 import { CreateGateDto } from './dto/create-gate.dto';
 import { ListGatesQueryDto } from './dto/list-gates-query.dto';
 import { UpdateGateDto } from './dto/update-gate.dto';
@@ -199,5 +204,69 @@ export class GatesController {
   ) {
     const data = await this.gatesService.remove(eventId, gateId, user);
     return ok(data, 'Delete gate success', HttpStatus.OK);
+  }
+
+  @Put(':gateId/tiers')
+  @Roles('ADMIN', 'ORGANIZER')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Restrict allowed ticket tiers for a gate' })
+  @ApiParam({ name: 'eventId', format: 'uuid' })
+  @ApiParam({ name: 'gateId', format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'Gate tiers updated successfully' })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid tier IDs',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden: requires event owner or ADMIN',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Event or gate not found',
+    type: ErrorResponseDto,
+  })
+  async assignTiers(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('gateId', ParseUUIDPipe) gateId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: AssignGateTiersDto,
+  ) {
+    const data = await this.gatesService.assignTiers(eventId, gateId, user, dto);
+    return ok(data, 'Gate tiers updated successfully', HttpStatus.OK);
+  }
+
+  @Put(':gateId/staff')
+  @Roles('ADMIN', 'ORGANIZER')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Assign STAFF users to a specific gate' })
+  @ApiParam({ name: 'eventId', format: 'uuid' })
+  @ApiParam({ name: 'gateId', format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'Gate staff updated successfully' })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid staff IDs',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden: requires event owner or ADMIN',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Event or gate not found',
+    type: ErrorResponseDto,
+  })
+  async assignStaff(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Param('gateId', ParseUUIDPipe) gateId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: AssignGateStaffDto,
+  ) {
+    const data = await this.gatesService.assignStaff(eventId, gateId, user, dto);
+    return ok(data, 'Gate staff updated successfully', HttpStatus.OK);
   }
 }
