@@ -10,6 +10,7 @@ import { CheckinsModule } from './checkins/checkins.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { DatabaseModule } from './database/database.module';
 import { EventsModule } from './events/events.module';
+import { ExportsModule } from './exports/exports.module';
 import { GatesModule } from './gates/gates.module';
 import { OrdersModule } from './orders/orders.module';
 import { TicketTiersModule } from './ticket-tiers/ticket-tiers.module';
@@ -41,6 +42,7 @@ import { WaitlistModule } from './waitlist/waitlist.module';
     CheckinsModule,
     DashboardModule,
     WaitlistModule,
+    ExportsModule,
   ],
   controllers: [AppController],
   providers: [
