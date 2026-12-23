@@ -1,0 +1,240 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiHeader,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import {
+  AuthenticatedUser,
+  CurrentUser,
+  Roles,
+} from '../common/decorators/auth.decorators';
+import {
+  ErrorResponseDto,
+  ok,
+  okPaginated,
+} from '../common/dto/api-response.dto';
+import { AuthGuard } from '../common/guards/auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { CreateOrderDto } from './dto/create-order.dto';
+import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
+import { PayOrderDto } from './dto/pay-order.dto';
+import { OrdersService } from './orders.service';
+
+@ApiTags('Orders')
+@Controller('orders')
+@UseGuards(AuthGuard, RolesGuard)
+@ApiBearerAuth()
+export class OrdersController {
+  constructor(private readonly ordersService: OrdersService) {}
+
+  @Post()
+  @Roles('ATTENDEE', 'ORGANIZER', 'ADMIN')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Create an order / booking with idempotency and quota lock',
+  })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description: 'Unique key per user to guarantee idempotent checkout',
+  })
+  @ApiResponse({ status: 201, description: 'Create order success' })
+  @ApiResponse({
+    status: 400,
+    description: 'Missing Idempotency-Key or invalid request payload',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden role',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Event or ticket tier not found',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Insufficient ticket quota',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 422,
+    description: 'Event or ticket tier is not open for booking',
+    type: ErrorResponseDto,
+  })
+  async create(
+    @CurrentUser() user: AuthenticatedUser,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Body() dto: CreateOrderDto,
+  ) {
+    const data = await this.ordersService.create(user, idempotencyKey, dto);
+    return ok(data, 'Create order success', HttpStatus.CREATED);
+  }
+
+  @Post(':id/pay')
+  @Roles('ATTENDEE', 'ORGANIZER', 'ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Pay/confirm a PENDING order and issue tickets' })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiResponse({
+    status: 200,
+    description: 'Order paid and confirmed successfully',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid UUID or payload',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden: not order owner',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Order not found',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Order is already PAID, EXPIRED, or CANCELLED',
+    type: ErrorResponseDto,
+  })
+  async pay(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: PayOrderDto,
+  ) {
+    const data = await this.ordersService.pay(id, user, dto);
+    return ok(data, 'Order paid and confirmed successfully', HttpStatus.OK);
+  }
+
+  @Get()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List orders with pagination and filters' })
+  @ApiResponse({ status: 200, description: 'Get orders success' })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid query parameters or date range',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized',
+    type: ErrorResponseDto,
+  })
+  async findAll(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ListOrdersQueryDto,
+  ) {
+    const { items, paging } = await this.ordersService.findAll(user, query);
+    return okPaginated(items, paging, 'Get orders success', HttpStatus.OK);
+  }
+
+  @Get(':id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get order detail with line items' })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'Get order detail success' })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid UUID format',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden: not order owner',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Order not found',
+    type: ErrorResponseDto,
+  })
+  async findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const data = await this.ordersService.findOne(id, user);
+    return ok(data, 'Get order detail success', HttpStatus.OK);
+  }
+
+  @Post(':id/cancel')
+  @Roles('ATTENDEE', 'ORGANIZER', 'ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cancel a PENDING order and release quota' })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiResponse({
+    status: 200,
+    description: 'Order cancelled and quota released successfully',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid UUID format',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden: not order owner',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Order not found',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Only PENDING orders can be cancelled',
+    type: ErrorResponseDto,
+  })
+  async cancel(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const data = await this.ordersService.cancel(id, user);
+    return ok(
+      data,
+      'Order cancelled and quota released successfully',
+      HttpStatus.OK,
+    );
+  }
+}

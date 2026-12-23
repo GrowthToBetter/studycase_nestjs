@@ -8,6 +8,34 @@
       "when": 1796881540213,
       "tag": "0000_init_user_and_event",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797188283033,
+      "tag": "0001_add_tiers_gates_orders_tickets_checkins",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797838456539,
+      "tag": "0002_add_missing_filter_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797915301216,
+      "tag": "0003_add_waitlist_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797915536172,
+      "tag": "0004_add_export_jobs",
+      "breakpoints": true
     }
   ]
 }
