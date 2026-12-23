@@ -1,6 +1,7 @@
 import { relations } from 'drizzle-orm';
 import { checkinAuditLogs } from './checkin-audit-logs';
 import { events } from './events';
+import { exportJobs } from './export-jobs';
 import { gates } from './gates';
 import { orderItems } from './order-items';
 import { orders } from './orders';
@@ -19,6 +20,7 @@ export * from './order-items';
 export * from './tickets';
 export * from './checkin-audit-logs';
 export * from './waitlist-entries';
+export * from './export-jobs';
 
 export const usersRelations = relations(users, ({ many }) => ({
   events: many(events),
@@ -26,6 +28,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   tickets: many(tickets),
   scannedCheckinLogs: many(checkinAuditLogs),
   waitlistEntries: many(waitlistEntries),
+  exportJobs: many(exportJobs),
 }));
 
 export const eventsRelations = relations(events, ({ one, many }) => ({
@@ -39,6 +42,7 @@ export const eventsRelations = relations(events, ({ one, many }) => ({
   tickets: many(tickets),
   checkinAuditLogs: many(checkinAuditLogs),
   waitlistEntries: many(waitlistEntries),
+  exportJobs: many(exportJobs),
 }));
 
 export const ticketTiersRelations = relations(ticketTiers, ({ one, many }) => ({
@@ -157,3 +161,14 @@ export const waitlistEntriesRelations = relations(
     }),
   }),
 );
+
+export const exportJobsRelations = relations(exportJobs, ({ one }) => ({
+  requester: one(users, {
+    fields: [exportJobs.requestedBy],
+    references: [users.id],
+  }),
+  event: one(events, {
+    fields: [exportJobs.eventId],
+    references: [events.id],
+  }),
+}));
