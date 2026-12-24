@@ -144,7 +144,6 @@ describe('Async CSV Export API (e2e)', () => {
       .send({ staffIds: [staffId] })
       .expect(200);
 
-    // Book, pay, and check-in 1 ticket
     const orderRes = await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${attendeeToken}`)
@@ -237,7 +236,6 @@ describe('Async CSV Export API (e2e)', () => {
     expect(queueBody.status).toBe(202);
     expect(queueBody.data.status).toBe('PROCESSING');
 
-    // Non-requester cannot view this export job
     await request(app.getHttpServer())
       .get(`/api/exports/${queueBody.data.jobId}`)
       .set('Authorization', `Bearer ${otherOrgToken}`)

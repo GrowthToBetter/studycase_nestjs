@@ -4,14 +4,14 @@ High-concurrency Event Ticketing, Gate Check-in, Real-Time Cached Dashboard, Wai
 
 ## Architecture & Highlights
 
-- **3-Layer Clean Architecture per Module:** `Controller → Service → Repository`
+- **3-Layer Clean Architecture per Module:** `Controller -> Service -> Repository`
 - **Database Schema Isolation:** Dedicated PostgreSQL schema `event_ticket` via Drizzle ORM (`pgSchema('event_ticket')`) with 13 normalized tables, strict ENUMs, and composite filter/aggregation indexes.
 - **High-Concurrency Booking (Zero Overselling):** Single ACID transaction with row-level pessimistic locking (`SELECT ... FOR UPDATE` with sorted lock acquisition order to prevent deadlocks) + per-user composite unique `Idempotency-Key`.
 - **Automatic Order Expiration & Quota Release:** Periodic background sweep (`FOR UPDATE SKIP LOCKED`) + lazy expiration check on payment, automatically returning quota and dispatching async FIFO waitlist notifications.
 - **Auth & RBAC Security:** JWT Access Token + Refresh Token rotation (`refresh_tokens` with SHA-256 hash), `AuthGuard`, `RolesGuard`, Organizer anti-IDOR event scoping, `helmet`, `1mb` payload limit, and `@nestjs/throttler` rate limiting.
 - **Payment Webhook & Tamper-Proof QR:** HMAC-SHA256 verified payment webhook (`POST /api/orders/webhook/payment`), HMAC-signed non-sequential QR payloads, gate-to-tier restrictions, gate-to-staff assignments, atomic double-scan protection (`409` with original gate & timestamp), and immutable check-in audit trail.
 - **Redis Caching + Bounded LRU Fallback:** Event dashboard metrics cached in Redis (`dashboard:event:{eventId}`) with automatic invalidation on bookings, payments, cancellations, expirations, and check-ins, plus bounded LRU memory fallback when Redis is unavailable.
-- **Async CSV Export:** Background export jobs (`PROCESSING` → `COMPLETED` / `FAILED`) for Attendees & Check-in Audit Logs with RFC-4180 escaping and formula-injection protection.
+- **Async CSV Export:** Background export jobs (`PROCESSING` -> `COMPLETED` / `FAILED`) for Attendees & Check-in Audit Logs with RFC-4180 escaping and formula-injection protection.
 
 ## Setup
 

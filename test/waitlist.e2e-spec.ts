@@ -125,7 +125,6 @@ describe('Waitlist API (e2e)', () => {
   });
 
   it('allows joining waitlist when tier sells out, rejects duplicates (409), and scopes listing', async () => {
-    // Buyer reserves the last ticket -> tier becomes SOLD_OUT
     const orderRes = await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${buyerToken}`)
@@ -134,7 +133,6 @@ describe('Waitlist API (e2e)', () => {
       .expect(201);
     pendingOrderId = (orderRes.body as ApiBody<{ id: string }>).data.id;
 
-    // Waiter 1 joins waitlist (FIFO #1)
     const w1Res = await request(app.getHttpServer())
       .post(`/api/events/${eventId}/tiers/${tierId}/waitlist`)
       .set('Authorization', `Bearer ${waiter1Token}`)
@@ -144,21 +142,18 @@ describe('Waitlist API (e2e)', () => {
       'WAITING',
     );
 
-    // Duplicate join by Waiter 1 -> 409
     await request(app.getHttpServer())
       .post(`/api/events/${eventId}/tiers/${tierId}/waitlist`)
       .set('Authorization', `Bearer ${waiter1Token}`)
       .send({ quantity: 1 })
       .expect(409);
 
-    // Waiter 2 joins waitlist (FIFO #2)
     await request(app.getHttpServer())
       .post(`/api/events/${eventId}/tiers/${tierId}/waitlist`)
       .set('Authorization', `Bearer ${waiter2Token}`)
       .send({ quantity: 1 })
       .expect(201);
 
-    // Owner organizer sees both entries; other organizer sees 0 (anti-IDOR)
     const [ownerList, otherList] = await Promise.all([
       request(app.getHttpServer())
         .get('/api/waitlist')
@@ -177,7 +172,6 @@ describe('Waitlist API (e2e)', () => {
   });
 
   it('automatically triggers async waitlist notification (FIFO) when unpaid order expires', async () => {
-    // Expire buyer's unpaid order (releases 1 ticket)
     await db
       .update(orders)
       .set({ expiresAt: new Date(Date.now() - 60_000) })
@@ -186,7 +180,6 @@ describe('Waitlist API (e2e)', () => {
     const expiredCount = await ordersService.expireOverdueOrders();
     expect(expiredCount).toBeGreaterThanOrEqual(1);
 
-    // Poll briefly for async setImmediate waitlist notification worker to complete
     let notifiedEntries: Array<{ status: string; notifiedAt: string | null }> =
       [];
     for (let attempt = 0; attempt < 20; attempt++) {
@@ -204,7 +197,6 @@ describe('Waitlist API (e2e)', () => {
       await new Promise((r) => setTimeout(r, 150));
     }
 
-    // FIFO #1 (Waiter 1) is NOTIFIED; FIFO #2 (Waiter 2) stays WAITING because only 1 ticket was released
     expect(notifiedEntries).toHaveLength(1);
     expect(notifiedEntries[0].status).toBe('NOTIFIED');
     expect(notifiedEntries[0].notifiedAt).toBeTruthy();
@@ -218,7 +210,6 @@ describe('Waitlist API (e2e)', () => {
       (w2List.body as ApiBody<Array<{ status: string }>>).data[0].status,
     ).toBe('WAITING');
 
-    // Re-sell out the tier (Waiter 1 buys the released ticket), then organizer increases totalQuota -> notifies Waiter 2
     await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${waiter1Token}`)

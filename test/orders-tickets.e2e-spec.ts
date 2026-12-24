@@ -192,7 +192,6 @@ describe('Orders & Tickets API (e2e)', () => {
     expect(firstBody.data.items).toHaveLength(1);
     paidOrderId = firstBody.data.id;
 
-    // Replay by Attendee A with exact same payload returns the same order without deducting quota again
     const replay = await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${attendeeAToken}`)
@@ -201,7 +200,6 @@ describe('Orders & Tickets API (e2e)', () => {
       .expect(201);
     expect((replay.body as ApiBody<{ id: string }>).data.id).toBe(paidOrderId);
 
-    // Replay by Attendee A with a DIFFERENT payload must fail with 409 Conflict
     await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${attendeeAToken}`)
@@ -209,7 +207,6 @@ describe('Orders & Tickets API (e2e)', () => {
       .send({ eventId, items: [{ ticketTierId: vipTierId, quantity: 3 }] })
       .expect(409);
 
-    // Different user (Attendee B) using the SAME Idempotency-Key succeeds with a distinct order
     const userBOrder = await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${attendeeBToken}`)
@@ -219,7 +216,6 @@ describe('Orders & Tickets API (e2e)', () => {
     cancelOrderId = (userBOrder.body as ApiBody<{ id: string }>).data.id;
     expect(cancelOrderId).not.toBe(paidOrderId);
 
-    // Quota should be 10 - 2 - 1 = 7 (not 5!)
     const [tier] = await db
       .select({ availableQuota: ticketTiers.availableQuota })
       .from(ticketTiers)
@@ -228,7 +224,6 @@ describe('Orders & Tickets API (e2e)', () => {
   });
 
   it('POST /api/orders/:id/pay blocks self-payment (403) and allows ADMIN confirmation', async () => {
-    // Attendee cannot self-pay their own order (must use HMAC payment webhook)
     await request(app.getHttpServer())
       .post(`/api/orders/${paidOrderId}/pay`)
       .set('Authorization', `Bearer ${attendeeAToken}`)
@@ -254,14 +249,12 @@ describe('Orders & Tickets API (e2e)', () => {
     expect(payBody.data.status).toBe('PAID');
     expect(payBody.data.paidAt).toBeTruthy();
 
-    // Paying again returns 409
     await request(app.getHttpServer())
       .post(`/api/orders/${paidOrderId}/pay`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({})
       .expect(409);
 
-    // Tickets endpoint lists 2 issued VALID tickets
     const ticketsRes = await request(app.getHttpServer())
       .get('/api/tickets')
       .set('Authorization', `Bearer ${attendeeAToken}`)
@@ -303,7 +296,6 @@ describe('Orders & Tickets API (e2e)', () => {
       'CANCELLED',
     );
 
-    // Quota restored from 7 -> 8
     const [tier] = await db
       .select({ availableQuota: ticketTiers.availableQuota })
       .from(ticketTiers)
@@ -320,7 +312,6 @@ describe('Orders & Tickets API (e2e)', () => {
       .expect(201);
     const exp1Id = (exp1.body as ApiBody<{ id: string }>).data.id;
 
-    // Backdate expiresAt to trigger batch sweep
     await db
       .update(orders)
       .set({ expiresAt: new Date(Date.now() - 60_000) })
@@ -335,7 +326,6 @@ describe('Orders & Tickets API (e2e)', () => {
       .where(eq(orders.id, exp1Id));
     expect(exp1Row.status).toBe('EXPIRED');
 
-    // Also test lazy expiration on /pay
     const exp2 = await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${attendeeAToken}`)
@@ -355,7 +345,6 @@ describe('Orders & Tickets API (e2e)', () => {
       .send({})
       .expect(409);
 
-    // Both expired orders released their quota -> VIP availableQuota back to 8
     const [tier] = await db
       .select({ availableQuota: ticketTiers.availableQuota })
       .from(ticketTiers)

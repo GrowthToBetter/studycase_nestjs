@@ -162,7 +162,7 @@ Endpoint: PUT /api/events/:eventId/gates/:gateId/staff
 Headers:
 Authorization - Bearer <token>
 Role: ADMIN, ORGANIZER (event owner)
-Note: Fail-closed enforcement — `STAFF`/`GATE_STAFF` users must be explicitly assigned to a gate to view or scan at it.
+Note: Fail-closed enforcement. `STAFF`/`GATE_STAFF` users must be explicitly assigned to a gate to view or scan at it.
 Request Body:
 ```json
 {

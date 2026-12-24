@@ -29,7 +29,7 @@ Response Body Success:
   "message": "Joined waitlist successfully"
 }
 ```
-Response Body Error (409 — Duplicate or Tier Still Available):
+Response Body Error (409, Duplicate or Tier Still Available):
 ```json
 {
   "status": 409,
@@ -37,7 +37,7 @@ Response Body Error (409 — Duplicate or Tier Still Available):
   "message": "User is already on the waitlist for this tier"
 }
 ```
-Response Body Error (422 — Tier Not Sold Out):
+Response Body Error (422, Tier Not Sold Out):
 ```json
 {
   "status": 422,

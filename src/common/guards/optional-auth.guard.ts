@@ -46,7 +46,7 @@ export class OptionalAuthGuard implements CanActivate {
         request.accessTokenHash = accessTokenHash;
       }
     } catch {
-      // Treat invalid/expired optional bearer token as anonymous for public catalog routes
+      // Fall back to anonymous access on public catalog routes.
     }
 
     return true;

@@ -199,7 +199,6 @@ describe('Ticket Tiers & Gates API (e2e)', () => {
         vipTierId,
       );
 
-      // INACTIVE tier detail hidden from public (404)
       await request(app.getHttpServer())
         .get(`/api/events/${eventId}/tiers/${regTierId}`)
         .expect(404);
@@ -216,7 +215,6 @@ describe('Ticket Tiers & Gates API (e2e)', () => {
         .send({ price: 2000000 })
         .expect(403);
 
-      // Simulate 20 reserved/sold tickets on VIP Pass (100 total, 80 available)
       await db
         .update(ticketTiers)
         .set({ availableQuota: 80 })
@@ -320,14 +318,12 @@ describe('Ticket Tiers & Gates API (e2e)', () => {
         .set('Authorization', `Bearer ${otherOrgToken}`)
         .expect(403);
 
-      // Unassigned STAFF sees 0 gates
       const unassignedRes = await request(app.getHttpServer())
         .get(`/api/events/${eventId}/gates`)
         .set('Authorization', `Bearer ${staffToken}`)
         .expect(200);
       expect((unassignedRes.body as ApiBody<unknown[]>).data).toHaveLength(0);
 
-      // Assign STAFF to both gates
       await Promise.all([
         request(app.getHttpServer())
           .put(`/api/events/${eventId}/gates/${vipGateId}/staff`)

@@ -4,7 +4,7 @@
 Endpoint: POST /api/checkins/scan
 Headers:
 Authorization - Bearer <token>
-Role: ADMIN, ORGANIZER (event owner), STAFF / GATE_STAFF (must be assigned to gate — fail-closed)
+Role: ADMIN, ORGANIZER (event owner), STAFF / GATE_STAFF (must be assigned to gate, fail-closed)
 Note: Signed `qrPayload` (HMAC-SHA256) is required for non-ADMIN scanners; `ticketCode` alone is ADMIN manual override only. Event must be `PUBLISHED`.
 Request Body:
 ```json
@@ -40,7 +40,7 @@ Response Body Error (401 / 403):
   "message": "Forbidden: only ADMIN, ORGANIZER, or STAFF can scan tickets"
 }
 ```
-Response Body Error (409 — Double Scan):
+Response Body Error (409, Double Scan):
 ```json
 {
   "status": 409,
@@ -48,7 +48,7 @@ Response Body Error (409 — Double Scan):
   "message": "Ticket has already been checked in"
 }
 ```
-Response Body Error (422 — Invalid Business State):
+Response Body Error (422, Invalid Business State):
 ```json
 {
   "status": 422,

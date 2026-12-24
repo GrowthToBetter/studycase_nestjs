@@ -104,7 +104,6 @@ export class CacheService implements OnModuleDestroy {
       }
     }
 
-    // Only write to bounded in-memory LRU when Redis is unavailable
     this.setInMemory(key, serialized, ttlSeconds);
   }
 
@@ -147,7 +146,7 @@ export class CacheService implements OnModuleDestroy {
       return null;
     }
 
-    // LRU refresh: move to most-recently-used position
+    // Refresh Map insertion order for LRU eviction.
     this.memoryStore.delete(key);
     this.memoryStore.set(key, entry);
     return JSON.parse(entry.value) as T;

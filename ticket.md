@@ -12,7 +12,7 @@ Query Params:
 - orderId (optional: uuid)
 - status (optional: VALID | CHECKED_IN | CANCELLED | REVOKED)
 - tierId (optional: uuid)
-- gateId (optional: uuid — filters tickets checked in at a specific gate)
+- gateId (optional: uuid, filters tickets checked in at a specific gate)
 - startDate (optional: ISO 8601 date-time)
 - endDate (optional: ISO 8601 date-time)
 Response Body Success:

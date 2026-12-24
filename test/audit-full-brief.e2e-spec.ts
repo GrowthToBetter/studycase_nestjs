@@ -129,7 +129,6 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
     regTierId = (regRes.body as ApiBody<{ id: string }>).data.id;
     vipGateId = (gateRes.body as ApiBody<{ id: string }>).data.id;
 
-    // Restrict VIP Gate to VIP tier only & assign Staff 1 only
     await Promise.all([
       request(app.getHttpServer())
         .put(`/api/events/${eventId}/gates/${vipGateId}/tiers`)
@@ -162,7 +161,6 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
   });
 
   it('rotates refresh tokens, detects reuse by revoking all sessions, and supports multi-device sessions', async () => {
-    // Device B logs in for same attendee: Device A access token must stay valid (multi-device)
     const deviceBLogin = await request(app.getHttpServer())
       .post('/api/auth/login')
       .send({ email: `e2e-aud-att-${runId}@example.com`, password })
@@ -175,7 +173,6 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
       .set('Authorization', `Bearer ${attendeeToken}`)
       .expect(200);
 
-    // Refresh token cannot be used as Bearer access token
     await request(app.getHttpServer())
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${attendeeRefreshToken}`)
@@ -197,7 +194,6 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
     expect(rotated.refreshToken).toBeTruthy();
     expect(rotated.refreshToken).not.toBe(attendeeRefreshToken);
 
-    // Reusing old refresh token must fail (401) AND revoke all active sessions (theft mitigation)
     await request(app.getHttpServer())
       .post('/api/auth/refresh')
       .send({ refreshToken: attendeeRefreshToken })
@@ -212,7 +208,6 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
       .set('Authorization', `Bearer ${deviceBToken}`)
       .expect(401);
 
-    // Re-login cleanly for subsequent tests
     const freshLogin = await request(app.getHttpServer())
       .post('/api/auth/login')
       .send({ email: `e2e-aud-att-${runId}@example.com`, password })
@@ -221,7 +216,6 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
   });
 
   it('validates HMAC payment webhook, signed QR integrity, gate-staff/tier rules, and 409 check-in details', async () => {
-    // Create order with 1 VIP + 1 Regular ticket
     const orderRes = await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${attendeeToken}`)
@@ -251,7 +245,6 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
     const expiredTs = String(Math.floor(Date.now() / 1000) - 600);
     const webhookSecret = getWebhookSecret(process.env.WEBHOOK_SECRET);
 
-    // Invalid HMAC signature -> 401
     await request(app.getHttpServer())
       .post('/api/orders/webhook/payment')
       .set('Content-Type', 'application/json')
@@ -260,7 +253,6 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
       .send(rawWebhookBody)
       .expect(401);
 
-    // Multibyte UTF-8 signature with identical 64-char JS length -> 401 (no timingSafeEqual 500)
     await request(app.getHttpServer())
       .post('/api/orders/webhook/payment')
       .set('Content-Type', 'application/json')
@@ -269,7 +261,6 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
       .send(rawWebhookBody)
       .expect(401);
 
-    // Expired timestamp (replay window > 300s) -> 401
     await request(app.getHttpServer())
       .post('/api/orders/webhook/payment')
       .set('Content-Type', 'application/json')
@@ -281,7 +272,6 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
       .send(rawWebhookBody)
       .expect(401);
 
-    // Valid raw-body HMAC signature + fresh timestamp -> 200 PAID + signed QR tickets issued
     const validSig = signWebhookBody(rawWebhookBody, nowTs, webhookSecret);
 
     await request(app.getHttpServer())
@@ -308,7 +298,6 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
     expect(vipTicket.qrPayload).toContain('.');
     expect(regTicket.qrPayload).toContain('.');
 
-    // Assigned GATE_STAFF can list event tickets, but qrPayload MUST be masked (null)
     const staffTicketsRes = await request(app.getHttpServer())
       .get('/api/tickets')
       .set('Authorization', `Bearer ${staff1Token}`)
@@ -320,14 +309,12 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
     expect(staffTickets.length).toBeGreaterThanOrEqual(2);
     expect(staffTickets.every((t) => t.qrPayload === null)).toBe(true);
 
-    // Unassigned Staff 2 cannot scan at VIP Gate -> 403
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staff2Token}`)
       .send({ eventId, gateId: vipGateId, qrPayload: vipTicket.qrPayload })
       .expect(403);
 
-    // Tampered QR payload -> 422 + INVALID_QR audit log
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staff1Token}`)
@@ -338,21 +325,18 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
       })
       .expect(422);
 
-    // Regular ticket at VIP-only Gate -> 422 + WRONG_GATE audit log
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staff1Token}`)
       .send({ eventId, gateId: vipGateId, qrPayload: regTicket.qrPayload })
       .expect(422);
 
-    // Valid VIP signed QR by assigned Staff 1 -> 200 SUCCESS
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staff1Token}`)
       .send({ eventId, gateId: vipGateId, qrPayload: vipTicket.qrPayload })
       .expect(200);
 
-    // Double-scan -> 409 containing original gate name & timestamp
     const dupRes = await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staff1Token}`)
@@ -363,7 +347,6 @@ describe('Full Brief Audit: Refresh Rotation, HMAC Webhook, Signed QR & Gate Res
     expect(dupMessage).toContain('VIP Gate');
     expect(dupMessage).toMatch(/\d{4}-\d{2}-\d{2}T/);
 
-    // Audit logs recorded INVALID_QR and WRONG_GATE
     const [invalidQrLogs, wrongGateLogs] = await Promise.all([
       request(app.getHttpServer())
         .get('/api/checkins/logs')

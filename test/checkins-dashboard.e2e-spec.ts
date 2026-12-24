@@ -133,7 +133,6 @@ describe('Check-in & Dashboard API (e2e)', () => {
     activeGateId = (activeGateRes.body as ApiBody<{ id: string }>).data.id;
     inactiveGateId = (inactiveGateRes.body as ApiBody<{ id: string }>).data.id;
 
-    // Assign staff to both gates (fail-closed gate assignment)
     await Promise.all([
       request(app.getHttpServer())
         .put(`/api/events/${eventId}/gates/${activeGateId}/staff`)
@@ -147,7 +146,6 @@ describe('Check-in & Dashboard API (e2e)', () => {
         .expect(200),
     ]);
 
-    // Create and pay an order for 2 tickets
     const orderRes = await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${attendeeToken}`)
@@ -195,35 +193,30 @@ describe('Check-in & Dashboard API (e2e)', () => {
   });
 
   it('POST /api/checkins/scan enforces RBAC, requires signed QR for staff, handles invalid/inactive cases, and prevents double-scan', async () => {
-    // Attendee cannot scan
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${attendeeToken}`)
       .send({ eventId, gateId: activeGateId, qrPayload: qrPayload1 })
       .expect(403);
 
-    // STAFF cannot bypass HMAC by sending raw ticketCode without qrPayload
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staffToken}`)
       .send({ eventId, gateId: activeGateId, ticketCode: ticketCode1 })
       .expect(400);
 
-    // Inactive gate -> 422 + GATE_INACTIVE audit log
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staffToken}`)
       .send({ eventId, gateId: inactiveGateId, qrPayload: qrPayload1 })
       .expect(422);
 
-    // Unknown ticket (ADMIN manual ticketCode override) -> 404 + INVALID_TICKET audit log
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ eventId, gateId: activeGateId, ticketCode: 'TKT-NON-EXISTENT' })
       .expect(404);
 
-    // First valid scan -> 200 SUCCESS
     const scanOk = await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staffToken}`)
@@ -233,7 +226,6 @@ describe('Check-in & Dashboard API (e2e)', () => {
       'SUCCESS',
     );
 
-    // Sequential double-scan -> 409 ALREADY_CHECKED_IN
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staffToken}`)
@@ -311,7 +303,6 @@ describe('Check-in & Dashboard API (e2e)', () => {
       .set('Authorization', `Bearer ${attendeeToken}`)
       .expect(403);
 
-    // 1. First read populates cache
     const dash1 = await request(app.getHttpServer())
       .get(`/api/events/${eventId}/dashboard`)
       .set('Authorization', `Bearer ${organizerToken}`)
@@ -341,7 +332,6 @@ describe('Check-in & Dashboard API (e2e)', () => {
     );
     expect(activeGateMetric?.totalCheckins).toBe(2);
 
-    // 2. Second immediate read hits cache (identical generatedAt)
     const dash2 = await request(app.getHttpServer())
       .get(`/api/events/${eventId}/dashboard`)
       .set('Authorization', `Bearer ${organizerToken}`)
@@ -350,7 +340,6 @@ describe('Check-in & Dashboard API (e2e)', () => {
       body1.data.generatedAt,
     );
 
-    // 3. New booking invalidates cache
     const bookingRes = await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${attendeeToken}`)
@@ -374,7 +363,6 @@ describe('Check-in & Dashboard API (e2e)', () => {
     expect(body3.data.tickets.reserved).toBe(3);
     expect(body3.data.tickets.availableQuota).toBe(15);
 
-    // 4. Order expiration invalidates cache
     await db
       .update(orders)
       .set({ expiresAt: new Date(Date.now() - 60_000) })
@@ -394,7 +382,6 @@ describe('Check-in & Dashboard API (e2e)', () => {
     expect(body4.data.tickets.availableQuota).toBe(18);
     expect(body4.data.tickets.reserved).toBe(0);
 
-    // 5. Pay a fresh order + scan check-in invalidates cache
     const order2Res = await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${attendeeToken}`)
@@ -409,7 +396,6 @@ describe('Check-in & Dashboard API (e2e)', () => {
       .send({})
       .expect(200);
 
-    // Warm dashboard cache before check-in (sold=3, checkedIn=2)
     const dashBeforeScan = await request(app.getHttpServer())
       .get(`/api/events/${eventId}/dashboard`)
       .set('Authorization', `Bearer ${organizerToken}`)
@@ -433,7 +419,6 @@ describe('Check-in & Dashboard API (e2e)', () => {
       .send({ eventId, gateId: activeGateId, qrPayload: newQr })
       .expect(200);
 
-    // Dashboard immediately reflects checkedIn=3 after check-in invalidation
     const dashAfterScan = await request(app.getHttpServer())
       .get(`/api/events/${eventId}/dashboard`)
       .set('Authorization', `Bearer ${organizerToken}`)
@@ -473,7 +458,6 @@ describe('Check-in & Dashboard API (e2e)', () => {
       .send({ eventId, gateId: activeGateId, qrPayload: qrPayload1 })
       .expect(403);
 
-    // STAFF is blocked from orders, waitlist, and event revenue dashboard (anti-IDOR)
     await Promise.all([
       request(app.getHttpServer())
         .get('/api/orders')

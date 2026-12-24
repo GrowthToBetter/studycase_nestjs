@@ -40,7 +40,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    // Fail fast on startup in production if signing secrets are missing
+    // Validate required production signing secrets at startup.
     getQrSecret(this.configService.get<string>('QR_SECRET'));
     getWebhookSecret(this.configService.get<string>('WEBHOOK_SECRET'));
 

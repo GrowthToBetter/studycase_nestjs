@@ -131,7 +131,7 @@ export class AuthRepository {
       .limit(1);
 
     if (existing?.revokedAt) {
-      // Reuse of an already-rotated token indicates theft: revoke all user sessions
+      // Revoke all sessions when a rotated refresh token is reused.
       await this.revokeAllUserRefreshTokens(existing.userId);
       return { status: 'REUSED', userId: existing.userId };
     }
