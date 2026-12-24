@@ -17,6 +17,7 @@ export const ticketStatusEnum = eventTicketSchema.enum('ticket_status', [
   'VALID',
   'CHECKED_IN',
   'CANCELLED',
+  'REVOKED',
 ]);
 
 export const tickets = eventTicketSchema.table(
@@ -24,6 +25,7 @@ export const tickets = eventTicketSchema.table(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     ticketCode: varchar('ticket_code', { length: 64 }).notNull(),
+    qrPayload: varchar('qr_payload', { length: 255 }),
     orderId: uuid('order_id')
       .notNull()
       .references(() => orders.id, { onDelete: 'restrict' }),

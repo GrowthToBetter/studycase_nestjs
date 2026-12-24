@@ -34,17 +34,60 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { PayOrderDto } from './dto/pay-order.dto';
+import { PaymentWebhookDto } from './dto/payment-webhook.dto';
 import { OrdersService } from './orders.service';
 
 @ApiTags('Orders')
 @Controller('orders')
-@UseGuards(AuthGuard, RolesGuard)
-@ApiBearerAuth()
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
+  @Post('webhook/payment')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Simulated payment webhook (protected by HMAC-SHA256 signature)',
+  })
+  @ApiHeader({
+    name: 'X-Webhook-Signature',
+    required: true,
+    description: 'HMAC-SHA256 hex digest of canonical payment payload',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Order paid via webhook and signed QR tickets issued',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid payload',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Invalid or missing webhook HMAC signature',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Order not found',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Order already PAID, EXPIRED, or CANCELLED',
+    type: ErrorResponseDto,
+  })
+  async paymentWebhook(
+    @Headers('x-webhook-signature') signature: string | undefined,
+    @Body() dto: PaymentWebhookDto,
+  ) {
+    const data = await this.ordersService.handlePaymentWebhook(signature, dto);
+    return ok(data, 'Order paid and confirmed via webhook', HttpStatus.OK);
+  }
+
   @Post()
+  @UseGuards(AuthGuard, RolesGuard)
   @Roles('ATTENDEE', 'ORGANIZER', 'ADMIN')
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary: 'Create an order / booking with idempotency and quota lock',
@@ -95,7 +138,9 @@ export class OrdersController {
   }
 
   @Post(':id/pay')
+  @UseGuards(AuthGuard, RolesGuard)
   @Roles('ATTENDEE', 'ORGANIZER', 'ADMIN')
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Pay/confirm a PENDING order and issue tickets' })
   @ApiParam({ name: 'id', format: 'uuid' })
@@ -138,6 +183,8 @@ export class OrdersController {
   }
 
   @Get()
+  @UseGuards(AuthGuard, RolesGuard)
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List orders with pagination and filters' })
   @ApiResponse({ status: 200, description: 'Get orders success' })
@@ -160,6 +207,8 @@ export class OrdersController {
   }
 
   @Get(':id')
+  @UseGuards(AuthGuard, RolesGuard)
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get order detail with line items' })
   @ApiParam({ name: 'id', format: 'uuid' })
@@ -193,7 +242,9 @@ export class OrdersController {
   }
 
   @Post(':id/cancel')
+  @UseGuards(AuthGuard, RolesGuard)
   @Roles('ATTENDEE', 'ORGANIZER', 'ADMIN')
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cancel a PENDING order and release quota' })
   @ApiParam({ name: 'id', format: 'uuid' })

@@ -21,6 +21,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
+import { signQrPayload } from '../common/utils/crypto.util';
 import { hasPgCode } from '../common/utils/pg-error.util';
 import { DRIZZLE, DrizzleDB } from '../database/database.module';
 import {
@@ -236,7 +237,8 @@ export class OrdersRepository {
 
   async payAtomic(params: {
     orderId: string;
-    user: AuthenticatedUser;
+    user?: AuthenticatedUser;
+    qrSecret: string;
     paymentMethod?: string;
     paymentReference?: string;
   }) {
@@ -251,7 +253,9 @@ export class OrdersRepository {
         throw new NotFoundException('Order not found');
       }
 
-      await this.assertCanAccessOrder(tx, order, params.user);
+      if (params.user) {
+        await this.assertCanAccessOrder(tx, order, params.user);
+      }
 
       const now = new Date();
 
@@ -291,15 +295,19 @@ export class OrdersRepository {
         .where(eq(orderItems.orderId, order.id));
 
       const ticketsToInsert = items.flatMap((item) =>
-        Array.from({ length: item.quantity }, () => ({
-          ticketCode: generateCode('TKT'),
-          orderId: order.id,
-          orderItemId: item.id,
-          eventId: order.eventId,
-          ticketTierId: item.ticketTierId,
-          userId: order.userId,
-          status: 'VALID' as const,
-        })),
+        Array.from({ length: item.quantity }, () => {
+          const ticketCode = generateCode('TKT');
+          return {
+            ticketCode,
+            qrPayload: signQrPayload(ticketCode, params.qrSecret),
+            orderId: order.id,
+            orderItemId: item.id,
+            eventId: order.eventId,
+            ticketTierId: item.ticketTierId,
+            userId: order.userId,
+            status: 'VALID' as const,
+          };
+        }),
       );
 
       if (ticketsToInsert.length > 0) {

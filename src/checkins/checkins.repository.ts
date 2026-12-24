@@ -6,11 +6,14 @@ import {
 } from '@nestjs/common';
 import { and, count, desc, eq, exists, gte, lte, SQL } from 'drizzle-orm';
 import { UserRole } from '../common/decorators/auth.decorators';
+import { verifyQrPayload } from '../common/utils/crypto.util';
 import { DRIZZLE, DrizzleDB } from '../database/database.module';
 import {
   checkinAuditLogs,
   events,
   gates,
+  gateStaffAssignments,
+  gateTicketTiers,
   tickets,
 } from '../database/schema';
 import { CheckinStatus } from './dto/list-checkin-logs-query.dto';
@@ -34,8 +37,11 @@ export type ScanAtomicResult =
       outcome:
         | 'GATE_INACTIVE'
         | 'INVALID_TICKET'
+        | 'INVALID_QR'
         | 'WRONG_EVENT'
+        | 'WRONG_GATE'
         | 'TICKET_CANCELLED'
+        | 'TICKET_REVOKED'
         | 'ALREADY_CHECKED_IN';
       message: string;
     };
@@ -47,7 +53,9 @@ export class CheckinsRepository {
   async scanAtomic(params: {
     eventId: string;
     gateId: string;
-    ticketCode: string;
+    ticketCode?: string;
+    qrPayload?: string;
+    qrSecret: string;
     scannedBy: string;
     scannerRole: UserRole;
   }): Promise<ScanAtomicResult> {
@@ -72,7 +80,7 @@ export class CheckinsRepository {
       }
 
       const [gate] = await tx
-        .select({ id: gates.id, isActive: gates.isActive })
+        .select({ id: gates.id, name: gates.name, isActive: gates.isActive })
         .from(gates)
         .where(
           and(eq(gates.id, params.gateId), eq(gates.eventId, params.eventId)),
@@ -83,19 +91,31 @@ export class CheckinsRepository {
         throw new NotFoundException('Gate not found for this event');
       }
 
-      const [ticket] = await tx
-        .select()
-        .from(tickets)
-        .where(eq(tickets.ticketCode, params.ticketCode))
-        .for('update');
+      if (params.scannerRole === 'STAFF') {
+        const assignedStaff = await tx
+          .select({ staffId: gateStaffAssignments.staffId })
+          .from(gateStaffAssignments)
+          .where(eq(gateStaffAssignments.gateId, params.gateId));
+
+        if (
+          assignedStaff.length > 0 &&
+          !assignedStaff.some((s) => s.staffId === params.scannedBy)
+        ) {
+          throw new ForbiddenException(
+            'Forbidden: you are not assigned to this gate',
+          );
+        }
+      }
 
       const now = new Date();
+      let resolvedTicketCode = params.ticketCode?.trim() ?? '';
 
       const writeLog = async (
         status: CheckinStatus,
         reason: string | null,
         ticketId: string | null,
         ticketTierId: string | null,
+        codeOverride?: string,
       ) => {
         const [log] = await tx
           .insert(checkinAuditLogs)
@@ -105,7 +125,7 @@ export class CheckinsRepository {
             ticketTierId,
             gateId: params.gateId,
             scannedBy: params.scannedBy,
-            ticketCode: params.ticketCode,
+            ticketCode: (codeOverride ?? resolvedTicketCode).slice(0, 64),
             status,
             reason,
             scannedAt: now,
@@ -113,6 +133,33 @@ export class CheckinsRepository {
           .returning({ id: checkinAuditLogs.id });
         return log.id;
       };
+
+      if (params.qrPayload) {
+        const verified = verifyQrPayload(
+          params.qrPayload.trim(),
+          params.qrSecret,
+        );
+        resolvedTicketCode = verified.ticketCode;
+        if (!verified.valid) {
+          await writeLog(
+            'INVALID_QR',
+            'Invalid or tampered QR signature',
+            null,
+            null,
+            params.qrPayload.trim(),
+          );
+          return {
+            outcome: 'INVALID_QR',
+            message: 'Invalid or tampered QR payload',
+          };
+        }
+      }
+
+      const [ticket] = await tx
+        .select()
+        .from(tickets)
+        .where(eq(tickets.ticketCode, resolvedTicketCode))
+        .for('update');
 
       if (!gate.isActive) {
         await writeLog(
@@ -148,6 +195,27 @@ export class CheckinsRepository {
         };
       }
 
+      const allowedTiers = await tx
+        .select({ ticketTierId: gateTicketTiers.ticketTierId })
+        .from(gateTicketTiers)
+        .where(eq(gateTicketTiers.gateId, params.gateId));
+
+      if (
+        allowedTiers.length > 0 &&
+        !allowedTiers.some((t) => t.ticketTierId === ticket.ticketTierId)
+      ) {
+        await writeLog(
+          'WRONG_GATE',
+          'Ticket tier is not permitted at this gate',
+          ticket.id,
+          ticket.ticketTierId,
+        );
+        return {
+          outcome: 'WRONG_GATE',
+          message: 'Ticket tier is not permitted at this gate',
+        };
+      }
+
       if (ticket.status === 'CANCELLED') {
         await writeLog(
           'TICKET_CANCELLED',
@@ -161,7 +229,33 @@ export class CheckinsRepository {
         };
       }
 
+      if (ticket.status === 'REVOKED') {
+        await writeLog(
+          'TICKET_REVOKED',
+          'Ticket has been revoked',
+          ticket.id,
+          ticket.ticketTierId,
+        );
+        return {
+          outcome: 'TICKET_REVOKED',
+          message: 'Ticket has been revoked',
+        };
+      }
+
       if (ticket.status === 'CHECKED_IN') {
+        let originalGateName = 'Unknown Gate';
+        if (ticket.checkedInGateId) {
+          const [origGate] = await tx
+            .select({ name: gates.name })
+            .from(gates)
+            .where(eq(gates.id, ticket.checkedInGateId))
+            .limit(1);
+          if (origGate) originalGateName = origGate.name;
+        }
+
+        const checkedInAtIso = ticket.checkedInAt?.toISOString() ?? 'unknown';
+        const message = `Ticket has already been checked in at ${originalGateName} (${checkedInAtIso})`;
+
         await writeLog(
           'ALREADY_CHECKED_IN',
           'Duplicate scan attempt',
@@ -170,7 +264,7 @@ export class CheckinsRepository {
         );
         return {
           outcome: 'ALREADY_CHECKED_IN',
-          message: 'Ticket has already been checked in',
+          message,
         };
       }
 

@@ -5,8 +5,10 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { CacheService } from '../cache/cache.service';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
+import { getQrSecret } from '../common/utils/crypto.util';
 import { CheckinsRepository } from './checkins.repository';
 import { ListCheckinLogsQueryDto } from './dto/list-checkin-logs-query.dto';
 import { ScanTicketDto } from './dto/scan-ticket.dto';
@@ -16,13 +18,23 @@ export class CheckinsService {
   constructor(
     private readonly checkinsRepository: CheckinsRepository,
     private readonly cacheService: CacheService,
+    private readonly configService: ConfigService,
   ) {}
 
   async scan(user: AuthenticatedUser, dto: ScanTicketDto) {
+    if (!dto.ticketCode?.trim() && !dto.qrPayload?.trim()) {
+      throw new BadRequestException(
+        'Either ticketCode or qrPayload must be provided',
+      );
+    }
+
+    const qrSecret = getQrSecret(this.configService.get<string>('QR_SECRET'));
     const result = await this.checkinsRepository.scanAtomic({
       eventId: dto.eventId,
       gateId: dto.gateId,
-      ticketCode: dto.ticketCode.trim(),
+      ticketCode: dto.ticketCode?.trim(),
+      qrPayload: dto.qrPayload?.trim(),
+      qrSecret,
       scannedBy: user.id,
       scannerRole: user.role,
     });

@@ -22,6 +22,7 @@ import { ErrorResponseDto, ok } from '../common/dto/api-response.dto';
 import { AuthGuard } from '../common/guards/auth.guard';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { RegisterDto } from './dto/register.dto';
 
 @ApiTags('Auth')
@@ -70,6 +71,25 @@ export class AuthController {
   async login(@Body() dto: LoginDto) {
     const data = await this.authService.login(dto);
     return ok(data, 'Login successful', HttpStatus.OK);
+  }
+
+  @Post('refresh')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Rotate refresh token and issue new access token' })
+  @ApiResponse({ status: 200, description: 'Token refreshed successfully' })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid request payload',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Invalid, expired, or revoked refresh token',
+    type: ErrorResponseDto,
+  })
+  async refresh(@Body() dto: RefreshTokenDto) {
+    const data = await this.authService.refresh(dto);
+    return ok(data, 'Token refreshed successfully', HttpStatus.OK);
   }
 
   @Delete('logout')

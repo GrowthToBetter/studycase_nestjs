@@ -2,9 +2,14 @@ import { relations } from 'drizzle-orm';
 import { checkinAuditLogs } from './checkin-audit-logs';
 import { events } from './events';
 import { exportJobs } from './export-jobs';
+import {
+  gateStaffAssignments,
+  gateTicketTiers,
+} from './gate-assignments';
 import { gates } from './gates';
 import { orderItems } from './order-items';
 import { orders } from './orders';
+import { refreshTokens } from './refresh-tokens';
 import { ticketTiers } from './ticket-tiers';
 import { tickets } from './tickets';
 import { users } from './users';
@@ -21,6 +26,8 @@ export * from './tickets';
 export * from './checkin-audit-logs';
 export * from './waitlist-entries';
 export * from './export-jobs';
+export * from './refresh-tokens';
+export * from './gate-assignments';
 
 export const usersRelations = relations(users, ({ many }) => ({
   events: many(events),
@@ -172,3 +179,38 @@ export const exportJobsRelations = relations(exportJobs, ({ one }) => ({
     references: [events.id],
   }),
 }));
+
+export const refreshTokensRelations = relations(refreshTokens, ({ one }) => ({
+  user: one(users, {
+    fields: [refreshTokens.userId],
+    references: [users.id],
+  }),
+}));
+
+export const gateTicketTiersRelations = relations(
+  gateTicketTiers,
+  ({ one }) => ({
+    gate: one(gates, {
+      fields: [gateTicketTiers.gateId],
+      references: [gates.id],
+    }),
+    ticketTier: one(ticketTiers, {
+      fields: [gateTicketTiers.ticketTierId],
+      references: [ticketTiers.id],
+    }),
+  }),
+);
+
+export const gateStaffAssignmentsRelations = relations(
+  gateStaffAssignments,
+  ({ one }) => ({
+    gate: one(gates, {
+      fields: [gateStaffAssignments.gateId],
+      references: [gates.id],
+    }),
+    staff: one(users, {
+      fields: [gateStaffAssignments.staffId],
+      references: [users.id],
+    }),
+  }),
+);

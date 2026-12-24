@@ -1,7 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../database/database.module';
-import { gates } from '../database/schema';
+import {
+  gates,
+  gateStaffAssignments,
+  gateTicketTiers,
+  ticketTiers,
+  users,
+} from '../database/schema';
 
 @Injectable()
 export class GatesRepository {
@@ -72,5 +78,73 @@ export class GatesRepository {
     await this.db
       .delete(gates)
       .where(and(eq(gates.id, id), eq(gates.eventId, eventId)));
+  }
+
+  async replaceAllowedTiers(
+    gateId: string,
+    eventId: string,
+    ticketTierIds: string[],
+  ): Promise<string[]> {
+    const uniqueIds = [...new Set(ticketTierIds)];
+
+    return this.db.transaction(async (tx) => {
+      if (uniqueIds.length > 0) {
+        const validTiers = await tx
+          .select({ id: ticketTiers.id })
+          .from(ticketTiers)
+          .where(
+            and(
+              eq(ticketTiers.eventId, eventId),
+              inArray(ticketTiers.id, uniqueIds),
+            ),
+          );
+        if (validTiers.length !== uniqueIds.length) {
+          return [];
+        }
+      }
+
+      await tx
+        .delete(gateTicketTiers)
+        .where(eq(gateTicketTiers.gateId, gateId));
+
+      if (uniqueIds.length > 0) {
+        await tx
+          .insert(gateTicketTiers)
+          .values(uniqueIds.map((ticketTierId) => ({ gateId, ticketTierId })));
+      }
+
+      return uniqueIds;
+    });
+  }
+
+  async replaceAssignedStaff(
+    gateId: string,
+    staffIds: string[],
+  ): Promise<string[] | null> {
+    const uniqueIds = [...new Set(staffIds)];
+
+    return this.db.transaction(async (tx) => {
+      if (uniqueIds.length > 0) {
+        const validStaff = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(and(inArray(users.id, uniqueIds), eq(users.role, 'STAFF')));
+        if (validStaff.length !== uniqueIds.length) {
+          return null;
+        }
+      }
+
+      await tx
+        .delete(gateStaffAssignments)
+        .where(eq(gateStaffAssignments.gateId, gateId));
+
+      if (uniqueIds.length > 0) {
+        await tx
+          .insert(gateStaffAssignments)
+          .values(uniqueIds.map((staffId) => ({ gateId, staffId })));
+      }
+
+      return uniqueIds;
+    });
   }
 }
