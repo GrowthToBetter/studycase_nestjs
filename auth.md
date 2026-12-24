@@ -58,6 +58,8 @@ Response Body Success:
   "status": 200,
   "data": {
     "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
     "user": {
       "id": "550e8400-e29b-41d4-a716-446655440001",
       "name": "Bara Trahjaga",
@@ -74,6 +76,42 @@ Response Body Error (401):
   "status": 401,
   "data": null,
   "message": "Invalid email or password"
+}
+```
+
+## Refresh Token API
+Endpoint: POST /api/auth/refresh
+Note: Strict atomic refresh token rotation with reuse detection (reusing an already-rotated refresh token revokes all active user sessions).
+Request Body:
+```json
+{
+  "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+}
+```
+Response Body Success:
+```json
+{
+  "status": 200,
+  "data": {
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "user": {
+      "id": "550e8400-e29b-41d4-a716-446655440001",
+      "name": "Bara Trahjaga",
+      "email": "bara@example.com",
+      "role": "ATTENDEE"
+    }
+  },
+  "message": "Token refreshed successfully"
+}
+```
+Response Body Error (401):
+```json
+{
+  "status": 401,
+  "data": null,
+  "message": "Refresh token is revoked or invalid"
 }
 ```
 

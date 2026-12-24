@@ -12,6 +12,7 @@ import { AuthenticatedRequest } from '../decorators/auth.decorators';
 interface JwtPayload {
   sub: string;
   role: string;
+  type?: string;
 }
 
 export function hashToken(token: string): string {
@@ -45,9 +46,14 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Unauthorized');
     }
 
-    const user = await this.authRepository.findSafeByIdAndTokenHash(
+    if (payload.type !== 'access') {
+      throw new UnauthorizedException('Unauthorized');
+    }
+
+    const accessTokenHash = hashToken(token);
+    const user = await this.authRepository.findSafeBySessionAccessToken(
       payload.sub,
-      hashToken(token),
+      accessTokenHash,
     );
 
     if (!user) {
@@ -55,6 +61,7 @@ export class AuthGuard implements CanActivate {
     }
 
     request.user = user;
+    request.accessTokenHash = accessTokenHash;
     return true;
   }
 }

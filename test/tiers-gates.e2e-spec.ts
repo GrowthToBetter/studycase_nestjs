@@ -26,6 +26,7 @@ describe('Ticket Tiers & Gates API (e2e)', () => {
   let ownerToken = '';
   let otherOrgToken = '';
   let staffToken = '';
+  let staffId = '';
   let attendeeToken = '';
   let eventId = '';
   let vipTierId = '';
@@ -38,13 +39,14 @@ describe('Ticket Tiers & Gates API (e2e)', () => {
       .post('/api/auth/register')
       .send({ name: `User ${role}`, email, password, role })
       .expect(201);
-    createdUserIds.push((reg.body as ApiBody<{ id: string }>).data.id);
+    const id = (reg.body as ApiBody<{ id: string }>).data.id;
+    createdUserIds.push(id);
 
     const login = await request(app.getHttpServer())
       .post('/api/auth/login')
       .send({ email, password })
       .expect(200);
-    return (login.body as ApiBody<{ token: string }>).data.token;
+    return { id, token: (login.body as ApiBody<{ token: string }>).data.token };
   };
 
   beforeAll(async () => {
@@ -58,12 +60,17 @@ describe('Ticket Tiers & Gates API (e2e)', () => {
 
     db = app.get<DrizzleDB>(DRIZZLE);
 
-    [ownerToken, otherOrgToken, staffToken, attendeeToken] = await Promise.all([
+    const [owner, otherOrg, staff, attendee] = await Promise.all([
       registerAndLogin(`e2e-tg-owner-${runId}@example.com`, 'ORGANIZER'),
       registerAndLogin(`e2e-tg-other-${runId}@example.com`, 'ORGANIZER'),
       registerAndLogin(`e2e-tg-staff-${runId}@example.com`, 'STAFF'),
       registerAndLogin(`e2e-tg-att-${runId}@example.com`, 'ATTENDEE'),
     ]);
+    ownerToken = owner.token;
+    otherOrgToken = otherOrg.token;
+    staffToken = staff.token;
+    staffId = staff.id;
+    attendeeToken = attendee.token;
 
     const eventRes = await request(app.getHttpServer())
       .post('/api/events')
@@ -159,11 +166,17 @@ describe('Ticket Tiers & Gates API (e2e)', () => {
       regTierId = (res2.body as ApiBody<{ id: string }>).data.id;
     });
 
-    it('GET lists tiers with status filter and fetches detail', async () => {
-      const allRes = await request(app.getHttpServer())
+    it('GET hides INACTIVE tiers from public, shows all to owner, and fetches detail', async () => {
+      const publicRes = await request(app.getHttpServer())
         .get(`/api/events/${eventId}/tiers`)
         .expect(200);
-      expect((allRes.body as ApiBody<unknown[]>).data).toHaveLength(2);
+      expect((publicRes.body as ApiBody<unknown[]>).data).toHaveLength(1);
+
+      const ownerAllRes = await request(app.getHttpServer())
+        .get(`/api/events/${eventId}/tiers`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(200);
+      expect((ownerAllRes.body as ApiBody<unknown[]>).data).toHaveLength(2);
 
       const activeRes = await request(app.getHttpServer())
         .get(`/api/events/${eventId}/tiers`)
@@ -185,6 +198,11 @@ describe('Ticket Tiers & Gates API (e2e)', () => {
       expect((detailRes.body as ApiBody<{ id: string }>).data.id).toBe(
         vipTierId,
       );
+
+      // INACTIVE tier detail hidden from public (404)
+      await request(app.getHttpServer())
+        .get(`/api/events/${eventId}/tiers/${regTierId}`)
+        .expect(404);
 
       await request(app.getHttpServer())
         .get(`/api/events/${eventId}/tiers/00000000-0000-4000-8000-000000000000`)
@@ -287,7 +305,7 @@ describe('Ticket Tiers & Gates API (e2e)', () => {
       regGateId = (res2.body as ApiBody<{ id: string }>).data.id;
     });
 
-    it('GET allows STAFF/ORGANIZER, forbids ATTENDEE, and filters isActive accurately', async () => {
+    it('GET scopes STAFF to assigned gates, forbids other organizers/attendees, and filters isActive accurately', async () => {
       await request(app.getHttpServer())
         .get(`/api/events/${eventId}/gates`)
         .expect(401);
@@ -296,6 +314,32 @@ describe('Ticket Tiers & Gates API (e2e)', () => {
         .get(`/api/events/${eventId}/gates`)
         .set('Authorization', `Bearer ${attendeeToken}`)
         .expect(403);
+
+      await request(app.getHttpServer())
+        .get(`/api/events/${eventId}/gates`)
+        .set('Authorization', `Bearer ${otherOrgToken}`)
+        .expect(403);
+
+      // Unassigned STAFF sees 0 gates
+      const unassignedRes = await request(app.getHttpServer())
+        .get(`/api/events/${eventId}/gates`)
+        .set('Authorization', `Bearer ${staffToken}`)
+        .expect(200);
+      expect((unassignedRes.body as ApiBody<unknown[]>).data).toHaveLength(0);
+
+      // Assign STAFF to both gates
+      await Promise.all([
+        request(app.getHttpServer())
+          .put(`/api/events/${eventId}/gates/${vipGateId}/staff`)
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .send({ staffIds: [staffId] })
+          .expect(200),
+        request(app.getHttpServer())
+          .put(`/api/events/${eventId}/gates/${regGateId}/staff`)
+          .set('Authorization', `Bearer ${ownerToken}`)
+          .send({ staffIds: [staffId] })
+          .expect(200),
+      ]);
 
       const staffRes = await request(app.getHttpServer())
         .get(`/api/events/${eventId}/gates`)

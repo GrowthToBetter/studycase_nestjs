@@ -7,7 +7,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CacheService } from '../cache/cache.service';
-import { AuthenticatedUser } from '../common/decorators/auth.decorators';
+import {
+  AuthenticatedUser,
+  isGateStaffRole,
+} from '../common/decorators/auth.decorators';
 import { getQrSecret } from '../common/utils/crypto.util';
 import { CheckinsRepository } from './checkins.repository';
 import { ListCheckinLogsQueryDto } from './dto/list-checkin-logs-query.dto';
@@ -22,9 +25,18 @@ export class CheckinsService {
   ) {}
 
   async scan(user: AuthenticatedUser, dto: ScanTicketDto) {
-    if (!dto.ticketCode?.trim() && !dto.qrPayload?.trim()) {
+    const qrPayload = dto.qrPayload?.trim();
+    const ticketCode = dto.ticketCode?.trim();
+
+    if (!qrPayload && !ticketCode) {
       throw new BadRequestException(
-        'Either ticketCode or qrPayload must be provided',
+        'Either qrPayload or ticketCode (ADMIN only) must be provided',
+      );
+    }
+
+    if (!qrPayload && user.role !== 'ADMIN') {
+      throw new BadRequestException(
+        'Signed qrPayload is required for ticket check-in',
       );
     }
 
@@ -32,8 +44,8 @@ export class CheckinsService {
     const result = await this.checkinsRepository.scanAtomic({
       eventId: dto.eventId,
       gateId: dto.gateId,
-      ticketCode: dto.ticketCode?.trim(),
-      qrPayload: dto.qrPayload?.trim(),
+      ticketCode,
+      qrPayload,
       qrSecret,
       scannedBy: user.id,
       scannerRole: user.role,
@@ -73,6 +85,7 @@ export class CheckinsService {
         page,
         size,
         organizerId: user.role === 'ORGANIZER' ? user.id : undefined,
+        staffId: isGateStaffRole(user.role) ? user.id : undefined,
         eventId: query.eventId,
         status: query.status,
         tierId: query.tierId,

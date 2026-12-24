@@ -1,8 +1,12 @@
 import {
   ConflictException,
   Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
@@ -15,13 +19,47 @@ import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { RegisterDto } from './dto/register.dto';
 
 const REFRESH_TTL_DAYS = 7;
+const DEFAULT_REFRESH_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+const DUMMY_PASSWORD_HASH =
+  '$2a$10$CwTycUXWue0Thq9StjUM0uJ8l1Q6C1v/8xP5e8bH4g9Q0K5l6Z5yW';
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(AuthService.name);
+  private pruneTimer?: NodeJS.Timeout;
+
   constructor(
     private readonly authRepository: AuthRepository,
     private readonly jwtService: JwtService,
+    private readonly configService: ConfigService,
   ) {}
+
+  onModuleInit(): void {
+    const intervalMs = Number(
+      this.configService.get<string>('REFRESH_PRUNE_INTERVAL_MS') ??
+        DEFAULT_REFRESH_PRUNE_INTERVAL_MS,
+    );
+    if (intervalMs > 0) {
+      this.pruneTimer = setInterval(() => {
+        void this.authRepository
+          .pruneStaleRefreshTokens()
+          .catch((err: unknown) => {
+            this.logger.warn(
+              err instanceof Error
+                ? `Refresh token prune failed: ${err.message}`
+                : 'Refresh token prune failed',
+            );
+          });
+      }, intervalMs);
+      this.pruneTimer.unref();
+    }
+  }
+
+  onModuleDestroy(): void {
+    if (this.pruneTimer) {
+      clearInterval(this.pruneTimer);
+    }
+  }
 
   async register(dto: RegisterDto) {
     const email = dto.email.trim().toLowerCase();
@@ -46,7 +84,11 @@ export class AuthService {
     const email = dto.email.trim().toLowerCase();
     const user = await this.authRepository.findByEmail(email);
 
-    if (!user || !(await bcrypt.compare(dto.password, user.password))) {
+    const passwordValid = await bcrypt.compare(
+      dto.password,
+      user?.password ?? DUMMY_PASSWORD_HASH,
+    );
+    if (!user || !passwordValid) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
@@ -75,10 +117,10 @@ export class AuthService {
       throw new UnauthorizedException('Invalid refresh token type');
     }
 
-    const stored = await this.authRepository.findActiveRefreshToken(
+    const consumed = await this.authRepository.consumeRefreshTokenAtomic(
       hashToken(dto.refreshToken),
     );
-    if (!stored || stored.userId !== payload.sub) {
+    if (consumed.status !== 'CONSUMED' || consumed.token.userId !== payload.sub) {
       throw new UnauthorizedException('Refresh token is revoked or invalid');
     }
 
@@ -86,9 +128,6 @@ export class AuthService {
     if (!user) {
       throw new UnauthorizedException('User not found');
     }
-
-    // Strict refresh token rotation: revoke old token before issuing new pair
-    await this.authRepository.revokeRefreshToken(stored.id);
 
     const tokens = await this.issueTokenPair(user.id, user.role);
 
@@ -103,11 +142,15 @@ export class AuthService {
     };
   }
 
-  async logout(user: AuthenticatedUser) {
-    await Promise.all([
-      this.authRepository.updateToken(user.id, null),
-      this.authRepository.revokeAllUserRefreshTokens(user.id),
-    ]);
+  async logout(user: AuthenticatedUser, accessTokenHash?: string) {
+    if (accessTokenHash) {
+      await this.authRepository.revokeSessionByAccessTokenHash(
+        user.id,
+        accessTokenHash,
+      );
+    } else {
+      await this.authRepository.revokeAllUserRefreshTokens(user.id);
+    }
     return { id: user.id, email: user.email };
   }
 
@@ -134,14 +177,12 @@ export class AuthService {
       Date.now() + REFRESH_TTL_DAYS * 24 * 60 * 60 * 1000,
     );
 
-    await Promise.all([
-      this.authRepository.updateToken(userId, hashToken(accessToken)),
-      this.authRepository.createRefreshToken({
-        userId,
-        tokenHash: hashToken(refreshToken),
-        expiresAt: refreshExpiresAt,
-      }),
-    ]);
+    await this.authRepository.createRefreshToken({
+      userId,
+      tokenHash: hashToken(refreshToken),
+      accessTokenHash: hashToken(accessToken),
+      expiresAt: refreshExpiresAt,
+    });
 
     return {
       token: accessToken,

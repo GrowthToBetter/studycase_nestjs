@@ -14,6 +14,8 @@ import {
 
 @Injectable()
 export class DashboardService {
+  private readonly inFlight = new Map<string, Promise<EventDashboardMetrics>>();
+
   constructor(
     private readonly dashboardRepository: DashboardRepository,
     private readonly eventsRepository: EventsRepository,
@@ -42,12 +44,23 @@ export class DashboardService {
       return cached;
     }
 
-    const metrics = await this.dashboardRepository.getEventMetrics(eventId);
-    const ttlSeconds = Number(
-      this.configService.get<string>('DASHBOARD_CACHE_TTL_SECONDS') ?? 60,
-    );
-    await this.cacheService.set(cacheKey, metrics, ttlSeconds);
+    const existing = this.inFlight.get(eventId);
+    if (existing) {
+      return existing;
+    }
 
-    return metrics;
+    const loader = (async () => {
+      const metrics = await this.dashboardRepository.getEventMetrics(eventId);
+      const ttlSeconds = Number(
+        this.configService.get<string>('DASHBOARD_CACHE_TTL_SECONDS') ?? 60,
+      );
+      await this.cacheService.set(cacheKey, metrics, ttlSeconds);
+      return metrics;
+    })().finally(() => {
+      this.inFlight.delete(eventId);
+    });
+
+    this.inFlight.set(eventId, loader);
+    return loader;
   }
 }

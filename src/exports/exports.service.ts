@@ -5,7 +5,9 @@ import {
   Logger,
   NotFoundException,
   OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { CheckinStatus } from '../checkins/dto/list-checkin-logs-query.dto';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
 import { checkinStatusEnum, ticketStatusEnum } from '../database/schema';
@@ -44,15 +46,34 @@ function buildCsv(headers: string[], rows: unknown[][]): string {
   return lines.join('\n');
 }
 
+const DEFAULT_EXPORT_MAX_ROWS = 10_000;
+const MAX_EXPORT_BYTES = 5 * 1024 * 1024;
+const STALE_EXPORT_MS = 5 * 60_000;
+const MAX_CONCURRENT_EXPORTS = 3;
+
 @Injectable()
-export class ExportsService implements OnModuleDestroy {
+export class ExportsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ExportsService.name);
   private readonly pendingJobs = new Set<Promise<void>>();
+  private readonly waitQueue: Array<() => void> = [];
+  private activeExports = 0;
 
   constructor(
     private readonly exportsRepository: ExportsRepository,
     private readonly eventsRepository: EventsRepository,
+    private readonly configService: ConfigService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    const recovered = await this.exportsRepository.markStaleProcessingJobsFailed(
+      new Date(Date.now() - STALE_EXPORT_MS),
+    );
+    if (recovered > 0) {
+      this.logger.warn(
+        `Recovered ${recovered} stale PROCESSING export job(s) to FAILED on startup`,
+      );
+    }
+  }
 
   async onModuleDestroy(): Promise<void> {
     if (this.pendingJobs.size > 0) {
@@ -168,6 +189,23 @@ export class ExportsService implements OnModuleDestroy {
     };
   }
 
+  private async acquireExportSlot(): Promise<void> {
+    if (this.activeExports < MAX_CONCURRENT_EXPORTS) {
+      this.activeExports++;
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      this.waitQueue.push(resolve);
+    });
+    this.activeExports++;
+  }
+
+  private releaseExportSlot(): void {
+    this.activeExports = Math.max(0, this.activeExports - 1);
+    const next = this.waitQueue.shift();
+    if (next) next();
+  }
+
   private enqueueJob(
     jobId: string,
     dto: CreateExportDto,
@@ -176,9 +214,13 @@ export class ExportsService implements OnModuleDestroy {
   ): void {
     const task = new Promise<void>((resolve) => {
       setImmediate(() => {
-        void this.processExportJob(jobId, dto, startDate, endDate).finally(
-          resolve,
-        );
+        void this.acquireExportSlot()
+          .then(() =>
+            this.processExportJob(jobId, dto, startDate, endDate).finally(
+              () => this.releaseExportSlot(),
+            ),
+          )
+          .finally(resolve);
       });
     });
 
@@ -192,6 +234,11 @@ export class ExportsService implements OnModuleDestroy {
     startDate?: Date,
     endDate?: Date,
   ): Promise<void> {
+    const maxRows = Number(
+      this.configService.get<string>('EXPORT_MAX_ROWS') ??
+        DEFAULT_EXPORT_MAX_ROWS,
+    );
+
     try {
       if (dto.type === 'ATTENDEES') {
         const rows = await this.exportsRepository.fetchAttendeesForExport({
@@ -201,7 +248,14 @@ export class ExportsService implements OnModuleDestroy {
           gateId: dto.gateId,
           startDate,
           endDate,
+          limit: maxRows + 1,
         });
+
+        if (rows.length > maxRows) {
+          throw new Error(
+            `Export exceeds maximum limit of ${maxRows} rows; narrow your filters`,
+          );
+        }
 
         const csv = buildCsv(
           [
@@ -224,6 +278,12 @@ export class ExportsService implements OnModuleDestroy {
           ]),
         );
 
+        if (Buffer.byteLength(csv, 'utf8') > MAX_EXPORT_BYTES) {
+          throw new Error(
+            'Export payload exceeds 5MB limit; narrow your filters',
+          );
+        }
+
         await this.exportsRepository.markCompleted(jobId, rows.length, csv);
         return;
       }
@@ -235,7 +295,14 @@ export class ExportsService implements OnModuleDestroy {
         gateId: dto.gateId,
         startDate,
         endDate,
+        limit: maxRows + 1,
       });
+
+      if (rows.length > maxRows) {
+        throw new Error(
+          `Export exceeds maximum limit of ${maxRows} rows; narrow your filters`,
+        );
+      }
 
       const csv = buildCsv(
         [
@@ -259,6 +326,12 @@ export class ExportsService implements OnModuleDestroy {
           r.scannedAt,
         ]),
       );
+
+      if (Buffer.byteLength(csv, 'utf8') > MAX_EXPORT_BYTES) {
+        throw new Error(
+          'Export payload exceeds 5MB limit; narrow your filters',
+        );
+      }
 
       await this.exportsRepository.markCompleted(jobId, rows.length, csv);
     } catch (err) {

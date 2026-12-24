@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -20,6 +21,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import {
+  AuthenticatedRequest,
   AuthenticatedUser,
   CurrentUser,
   Roles,
@@ -50,7 +52,13 @@ export class OrdersController {
   @ApiHeader({
     name: 'X-Webhook-Signature',
     required: true,
-    description: 'HMAC-SHA256 hex digest of canonical payment payload',
+    description:
+      'HMAC-SHA256 hex digest of "<X-Webhook-Timestamp>.<rawBody>"',
+  })
+  @ApiHeader({
+    name: 'X-Webhook-Timestamp',
+    required: true,
+    description: 'Unix epoch seconds (accepted within ±300s replay window)',
   })
   @ApiResponse({
     status: 200,
@@ -63,7 +71,7 @@ export class OrdersController {
   })
   @ApiResponse({
     status: 401,
-    description: 'Invalid or missing webhook HMAC signature',
+    description: 'Invalid, expired, or missing webhook HMAC signature/timestamp',
     type: ErrorResponseDto,
   })
   @ApiResponse({
@@ -78,9 +86,17 @@ export class OrdersController {
   })
   async paymentWebhook(
     @Headers('x-webhook-signature') signature: string | undefined,
+    @Headers('x-webhook-timestamp') timestamp: string | undefined,
+    @Req() req: AuthenticatedRequest,
     @Body() dto: PaymentWebhookDto,
   ) {
-    const data = await this.ordersService.handlePaymentWebhook(signature, dto);
+    const rawBody = req.rawBody?.toString('utf8') ?? JSON.stringify(dto);
+    const data = await this.ordersService.handlePaymentWebhook(
+      signature,
+      timestamp,
+      rawBody,
+      dto,
+    );
     return ok(data, 'Order paid and confirmed via webhook', HttpStatus.OK);
   }
 
@@ -139,10 +155,12 @@ export class OrdersController {
 
   @Post(':id/pay')
   @UseGuards(AuthGuard, RolesGuard)
-  @Roles('ATTENDEE', 'ORGANIZER', 'ADMIN')
+  @Roles('ADMIN')
   @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Pay/confirm a PENDING order and issue tickets' })
+  @ApiOperation({
+    summary: 'Admin manual override to mark a PENDING order PAID and issue tickets',
+  })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({
     status: 200,
@@ -160,7 +178,7 @@ export class OrdersController {
   })
   @ApiResponse({
     status: 403,
-    description: 'Forbidden: not order owner',
+    description: 'Forbidden: requires ADMIN role (use payment webhook for automated confirmation)',
     type: ErrorResponseDto,
   })
   @ApiResponse({
@@ -184,6 +202,7 @@ export class OrdersController {
 
   @Get()
   @UseGuards(AuthGuard, RolesGuard)
+  @Roles('ATTENDEE', 'ORGANIZER', 'ADMIN')
   @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List orders with pagination and filters' })
@@ -208,6 +227,7 @@ export class OrdersController {
 
   @Get(':id')
   @UseGuards(AuthGuard, RolesGuard)
+  @Roles('ATTENDEE', 'ORGANIZER', 'ADMIN')
   @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get order detail with line items' })

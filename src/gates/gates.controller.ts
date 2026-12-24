@@ -90,7 +90,7 @@ export class GatesController {
   }
 
   @Get()
-  @Roles('ADMIN', 'ORGANIZER', 'STAFF')
+  @Roles('ADMIN', 'ORGANIZER', 'STAFF', 'GATE_STAFF')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List gates for an event' })
   @ApiParam({ name: 'eventId', format: 'uuid' })
@@ -107,7 +107,7 @@ export class GatesController {
   })
   @ApiResponse({
     status: 403,
-    description: 'Forbidden: requires ADMIN, ORGANIZER, or STAFF role',
+    description: 'Forbidden: requires ADMIN, event owner ORGANIZER, or assigned STAFF/GATE_STAFF',
     type: ErrorResponseDto,
   })
   @ApiResponse({
@@ -117,9 +117,10 @@ export class GatesController {
   })
   async findAll(
     @Param('eventId', ParseUUIDPipe) eventId: string,
+    @CurrentUser() user: AuthenticatedUser,
     @Query() query: ListGatesQueryDto,
   ) {
-    const data = await this.gatesService.findAll(eventId, query);
+    const data = await this.gatesService.findAll(eventId, user, query);
     return ok(data, 'Get gates success', HttpStatus.OK);
   }
 

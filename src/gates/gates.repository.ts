@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../database/database.module';
 import {
   gates,
@@ -24,11 +24,30 @@ export class GatesRepository {
     return created;
   }
 
-  async findAllByEventId(eventId: string, isActive?: boolean) {
-    const where =
-      isActive !== undefined
-        ? and(eq(gates.eventId, eventId), eq(gates.isActive, isActive))
-        : eq(gates.eventId, eventId);
+  async findAllByEventId(
+    eventId: string,
+    isActive?: boolean,
+    staffId?: string,
+  ) {
+    const conditions: SQL[] = [eq(gates.eventId, eventId)];
+    if (isActive !== undefined) {
+      conditions.push(eq(gates.isActive, isActive));
+    }
+    if (staffId) {
+      conditions.push(
+        exists(
+          this.db
+            .select({ gateId: gateStaffAssignments.gateId })
+            .from(gateStaffAssignments)
+            .where(
+              and(
+                eq(gateStaffAssignments.gateId, gates.id),
+                eq(gateStaffAssignments.staffId, staffId),
+              ),
+            ),
+        ),
+      );
+    }
 
     return this.db
       .select({
@@ -41,7 +60,7 @@ export class GatesRepository {
         createdAt: gates.createdAt,
       })
       .from(gates)
-      .where(where)
+      .where(and(...conditions))
       .orderBy(asc(gates.createdAt));
   }
 
@@ -128,7 +147,12 @@ export class GatesRepository {
         const validStaff = await tx
           .select({ id: users.id })
           .from(users)
-          .where(and(inArray(users.id, uniqueIds), eq(users.role, 'STAFF')));
+          .where(
+            and(
+              inArray(users.id, uniqueIds),
+              inArray(users.role, ['STAFF', 'GATE_STAFF']),
+            ),
+          );
         if (validStaff.length !== uniqueIds.length) {
           return null;
         }

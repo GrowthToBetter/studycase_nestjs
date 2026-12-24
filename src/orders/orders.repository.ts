@@ -6,7 +6,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import {
   and,
   asc,
@@ -22,7 +22,7 @@ import {
 } from 'drizzle-orm';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
 import { signQrPayload } from '../common/utils/crypto.util';
-import { hasPgCode } from '../common/utils/pg-error.util';
+import { getPgConstraint, hasPgCode } from '../common/utils/pg-error.util';
 import { DRIZZLE, DrizzleDB } from '../database/database.module';
 import {
   events,
@@ -35,8 +35,17 @@ import { OrderStatus } from './dto/list-orders-query.dto';
 
 function generateCode(prefix: string): string {
   const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const randPart = randomBytes(4).toString('hex').toUpperCase();
+  const randPart = randomBytes(6).toString('hex').toUpperCase();
   return `${prefix}-${datePart}-${randPart}`;
+}
+
+function hashOrderRequest(
+  eventId: string,
+  sortedItems: Array<{ ticketTierId: string; quantity: number }>,
+): string {
+  return createHash('sha256')
+    .update(JSON.stringify({ eventId, items: sortedItems }))
+    .digest('hex');
 }
 
 @Injectable()
@@ -76,163 +85,206 @@ export class OrdersRepository {
       a.ticketTierId.localeCompare(b.ticketTierId),
     );
     const tierIds = sortedItems.map((i) => i.ticketTierId);
+    const requestHash = hashOrderRequest(params.eventId, sortedItems);
 
-    try {
-      return await this.db.transaction(async (tx) => {
-        const [existingOrder] = await tx
-          .select()
-          .from(orders)
-          .where(
-            and(
-              eq(orders.userId, params.userId),
-              eq(orders.idempotencyKey, params.idempotencyKey),
-            ),
-          )
-          .limit(1);
-
-        if (existingOrder) {
-          const existingItems = await tx
+    const maxCodeRetries = 3;
+    for (let attempt = 1; attempt <= maxCodeRetries; attempt++) {
+      try {
+        return await this.db.transaction(async (tx) => {
+          const [existingOrder] = await tx
             .select()
-            .from(orderItems)
-            .where(eq(orderItems.orderId, existingOrder.id));
-          return { order: { ...existingOrder, items: existingItems }, replayed: true };
-        }
+            .from(orders)
+            .where(
+              and(
+                eq(orders.userId, params.userId),
+                eq(orders.idempotencyKey, params.idempotencyKey),
+              ),
+            )
+            .limit(1);
 
-        const [event] = await tx
-          .select()
-          .from(events)
-          .where(eq(events.id, params.eventId))
-          .limit(1);
+          if (existingOrder) {
+            if (
+              existingOrder.requestHash &&
+              existingOrder.requestHash !== requestHash
+            ) {
+              throw new ConflictException(
+                'Idempotency-Key has already been used with a different request payload',
+              );
+            }
+            const existingItems = await tx
+              .select()
+              .from(orderItems)
+              .where(eq(orderItems.orderId, existingOrder.id));
+            return {
+              order: { ...existingOrder, items: existingItems },
+              replayed: true,
+            };
+          }
 
-        if (!event) {
-          throw new NotFoundException('Event not found');
-        }
-        if (event.status !== 'PUBLISHED') {
-          throw new UnprocessableEntityException(
-            'Event is not open for booking',
-          );
-        }
+          const [event] = await tx
+            .select()
+            .from(events)
+            .where(eq(events.id, params.eventId))
+            .limit(1);
 
-        const lockedTiers = await tx
-          .select()
-          .from(ticketTiers)
-          .where(
-            and(
-              eq(ticketTiers.eventId, params.eventId),
-              inArray(ticketTiers.id, tierIds),
-            ),
-          )
-          .orderBy(asc(ticketTiers.id))
-          .for('update');
-
-        if (lockedTiers.length !== tierIds.length) {
-          throw new NotFoundException('Ticket tier not found for this event');
-        }
-
-        const tierMap = new Map(lockedTiers.map((t) => [t.id, t]));
-        const now = new Date();
-        let totalAmount = 0;
-
-        const preparedItems: Array<{
-          ticketTierId: string;
-          quantity: number;
-          unitPrice: number;
-          subtotal: number;
-          newAvailableQuota: number;
-          newStatus: 'ACTIVE' | 'INACTIVE' | 'SOLD_OUT';
-        }> = [];
-
-        for (const item of sortedItems) {
-          const tier = tierMap.get(item.ticketTierId)!;
-
-          if (tier.status === 'INACTIVE') {
+          if (!event) {
+            throw new NotFoundException('Event not found');
+          }
+          if (event.status !== 'PUBLISHED') {
             throw new UnprocessableEntityException(
-              `Ticket tier "${tier.name}" is not available for purchase`,
-            );
-          }
-          if (tier.saleStartAt && now < tier.saleStartAt) {
-            throw new UnprocessableEntityException(
-              `Sale for ticket tier "${tier.name}" has not started yet`,
-            );
-          }
-          if (tier.saleEndAt && now > tier.saleEndAt) {
-            throw new UnprocessableEntityException(
-              `Sale for ticket tier "${tier.name}" has ended`,
-            );
-          }
-          if (tier.status === 'SOLD_OUT' || tier.availableQuota < item.quantity) {
-            throw new ConflictException(
-              'Insufficient ticket quota for selected tier',
+              'Event is not open for booking',
             );
           }
 
-          const subtotal = tier.price * item.quantity;
-          const newAvailableQuota = tier.availableQuota - item.quantity;
-          totalAmount += subtotal;
-          preparedItems.push({
-            ticketTierId: tier.id,
-            quantity: item.quantity,
-            unitPrice: tier.price,
-            subtotal,
-            newAvailableQuota,
-            newStatus: newAvailableQuota === 0 ? 'SOLD_OUT' : tier.status,
-          });
-        }
+          const lockedTiers = await tx
+            .select()
+            .from(ticketTiers)
+            .where(
+              and(
+                eq(ticketTiers.eventId, params.eventId),
+                inArray(ticketTiers.id, tierIds),
+              ),
+            )
+            .orderBy(asc(ticketTiers.id))
+            .for('update');
 
-        await this.batchUpdateTierQuotas(
-          tx,
-          preparedItems.map((item) => ({
-            id: item.ticketTierId,
-            availableQuota: item.newAvailableQuota,
-            status: item.newStatus,
-          })),
-        );
+          if (lockedTiers.length !== tierIds.length) {
+            throw new NotFoundException('Ticket tier not found for this event');
+          }
 
-        const expiresAt = new Date(now.getTime() + params.ttlMinutes * 60_000);
+          const tierMap = new Map(lockedTiers.map((t) => [t.id, t]));
+          const now = new Date();
+          let totalAmount = 0;
 
-        const [createdOrder] = await tx
-          .insert(orders)
-          .values({
-            orderCode: generateCode('ORD'),
-            userId: params.userId,
-            eventId: params.eventId,
-            idempotencyKey: params.idempotencyKey,
-            status: 'PENDING',
-            totalAmount,
-            expiresAt,
-          })
-          .returning();
+          const preparedItems: Array<{
+            ticketTierId: string;
+            quantity: number;
+            unitPrice: number;
+            subtotal: number;
+            newAvailableQuota: number;
+            newStatus: 'ACTIVE' | 'INACTIVE' | 'SOLD_OUT';
+          }> = [];
 
-        const createdItems = await tx
-          .insert(orderItems)
-          .values(
-            preparedItems.map((item) => ({
-              orderId: createdOrder.id,
-              ticketTierId: item.ticketTierId,
+          for (const item of sortedItems) {
+            const tier = tierMap.get(item.ticketTierId)!;
+
+            if (tier.status === 'INACTIVE') {
+              throw new UnprocessableEntityException(
+                `Ticket tier "${tier.name}" is not available for purchase`,
+              );
+            }
+            if (tier.saleStartAt && now < tier.saleStartAt) {
+              throw new UnprocessableEntityException(
+                `Sale for ticket tier "${tier.name}" has not started yet`,
+              );
+            }
+            if (tier.saleEndAt && now > tier.saleEndAt) {
+              throw new UnprocessableEntityException(
+                `Sale for ticket tier "${tier.name}" has ended`,
+              );
+            }
+            if (
+              tier.status === 'SOLD_OUT' ||
+              tier.availableQuota < item.quantity
+            ) {
+              throw new ConflictException(
+                'Insufficient ticket quota for selected tier',
+              );
+            }
+
+            const subtotal = tier.price * item.quantity;
+            const newAvailableQuota = tier.availableQuota - item.quantity;
+            totalAmount += subtotal;
+            if (!Number.isSafeInteger(totalAmount)) {
+              throw new UnprocessableEntityException(
+                'Order total exceeds safe integer limit',
+              );
+            }
+            preparedItems.push({
+              ticketTierId: tier.id,
               quantity: item.quantity,
-              unitPrice: item.unitPrice,
-              subtotal: item.subtotal,
-            })),
-          )
-          .returning();
+              unitPrice: tier.price,
+              subtotal,
+              newAvailableQuota,
+              newStatus: newAvailableQuota === 0 ? 'SOLD_OUT' : tier.status,
+            });
+          }
 
-        return {
-          order: { ...createdOrder, items: createdItems },
-          replayed: false,
-        };
-      });
-    } catch (err) {
-      if (hasPgCode(err, '23505')) {
-        const existing = await this.findByUserAndIdempotencyKey(
-          params.userId,
-          params.idempotencyKey,
-        );
-        if (existing) {
-          return { order: existing, replayed: true };
+          await this.batchUpdateTierQuotas(
+            tx,
+            preparedItems.map((item) => ({
+              id: item.ticketTierId,
+              availableQuota: item.newAvailableQuota,
+              status: item.newStatus,
+            })),
+          );
+
+          const expiresAt = new Date(now.getTime() + params.ttlMinutes * 60_000);
+
+          const [createdOrder] = await tx
+            .insert(orders)
+            .values({
+              orderCode: generateCode('ORD'),
+              userId: params.userId,
+              eventId: params.eventId,
+              idempotencyKey: params.idempotencyKey,
+              requestHash,
+              status: 'PENDING',
+              totalAmount,
+              expiresAt,
+            })
+            .returning();
+
+          const createdItems = await tx
+            .insert(orderItems)
+            .values(
+              preparedItems.map((item) => ({
+                orderId: createdOrder.id,
+                ticketTierId: item.ticketTierId,
+                quantity: item.quantity,
+                unitPrice: item.unitPrice,
+                subtotal: item.subtotal,
+              })),
+            )
+            .returning();
+
+          return {
+            order: { ...createdOrder, items: createdItems },
+            replayed: false,
+          };
+        });
+      } catch (err) {
+        if (hasPgCode(err, '23505')) {
+          const constraint = getPgConstraint(err);
+          if (constraint === 'uq_orders_code' && attempt < maxCodeRetries) {
+            continue;
+          }
+          if (
+            !constraint ||
+            constraint === 'uq_orders_user_idempotency_key'
+          ) {
+            const existing = await this.findByUserAndIdempotencyKey(
+              params.userId,
+              params.idempotencyKey,
+            );
+            if (existing) {
+              if (
+                existing.requestHash &&
+                existing.requestHash !== requestHash
+              ) {
+                throw new ConflictException(
+                  'Idempotency-Key has already been used with a different request payload',
+                );
+              }
+              return { order: existing, replayed: true };
+            }
+          }
         }
+        throw err;
       }
-      throw err;
     }
+
+    throw new ConflictException('Failed to allocate unique order code');
   }
 
   async payAtomic(params: {
@@ -242,82 +294,108 @@ export class OrdersRepository {
     paymentMethod?: string;
     paymentReference?: string;
   }) {
-    const result = await this.db.transaction(async (tx) => {
-      const [order] = await tx
-        .select()
-        .from(orders)
-        .where(eq(orders.id, params.orderId))
-        .for('update');
+    try {
+      const result = await this.db.transaction(async (tx) => {
+        const [order] = await tx
+          .select()
+          .from(orders)
+          .where(eq(orders.id, params.orderId))
+          .for('update');
 
-      if (!order) {
-        throw new NotFoundException('Order not found');
-      }
+        if (!order) {
+          throw new NotFoundException('Order not found');
+        }
 
-      if (params.user) {
-        await this.assertCanAccessOrder(tx, order, params.user);
-      }
+        if (params.user) {
+          await this.assertCanAccessOrder(tx, order, params.user);
+        }
 
-      const now = new Date();
+        const now = new Date();
 
-      if (order.status === 'PENDING' && order.expiresAt <= now) {
-        const releasedItems = await this.releaseOrderQuota(tx, order.id);
-        await tx
-          .update(orders)
-          .set({ status: 'EXPIRED' })
-          .where(eq(orders.id, order.id));
-        return {
-          expiredNow: true as const,
-          eventId: order.eventId,
-          releasedItems,
-        };
-      }
-
-      if (order.status !== 'PENDING') {
-        throw new ConflictException(
-          `Order cannot be paid because it is already ${order.status}`,
-        );
-      }
-
-      const [paidOrder] = await tx
-        .update(orders)
-        .set({
-          status: 'PAID',
-          paidAt: now,
-          paymentMethod: params.paymentMethod ?? null,
-          paymentReference: params.paymentReference ?? null,
-        })
-        .where(eq(orders.id, order.id))
-        .returning();
-
-      const items = await tx
-        .select()
-        .from(orderItems)
-        .where(eq(orderItems.orderId, order.id));
-
-      const ticketsToInsert = items.flatMap((item) =>
-        Array.from({ length: item.quantity }, () => {
-          const ticketCode = generateCode('TKT');
+        if (order.status === 'PENDING' && order.expiresAt <= now) {
+          const releasedItems = await this.releaseOrderQuota(tx, order.id);
+          await tx
+            .update(orders)
+            .set({ status: 'EXPIRED' })
+            .where(eq(orders.id, order.id));
           return {
-            ticketCode,
-            qrPayload: signQrPayload(ticketCode, params.qrSecret),
-            orderId: order.id,
-            orderItemId: item.id,
+            expiredNow: true as const,
             eventId: order.eventId,
-            ticketTierId: item.ticketTierId,
-            userId: order.userId,
-            status: 'VALID' as const,
+            releasedItems,
           };
-        }),
-      );
+        }
 
-      if (ticketsToInsert.length > 0) {
-        await tx.insert(tickets).values(ticketsToInsert);
+        if (order.status !== 'PENDING') {
+          throw new ConflictException(
+            `Order cannot be paid because it is already ${order.status}`,
+          );
+        }
+
+        const [event] = await tx
+          .select({ status: events.status })
+          .from(events)
+          .where(eq(events.id, order.eventId))
+          .limit(1);
+
+        if (!event || event.status !== 'PUBLISHED') {
+          throw new UnprocessableEntityException(
+            'Order cannot be paid because the event is not PUBLISHED',
+          );
+        }
+
+        const normalizedPaymentMethod = params.paymentMethod?.trim() || null;
+        const normalizedPaymentReference =
+          params.paymentReference?.trim() || null;
+
+        const [paidOrder] = await tx
+          .update(orders)
+          .set({
+            status: 'PAID',
+            paidAt: now,
+            paymentMethod: normalizedPaymentMethod,
+            paymentReference: normalizedPaymentReference,
+          })
+          .where(eq(orders.id, order.id))
+          .returning();
+
+        const items = await tx
+          .select()
+          .from(orderItems)
+          .where(eq(orderItems.orderId, order.id));
+
+        const ticketsToInsert = items.flatMap((item) =>
+          Array.from({ length: item.quantity }, () => {
+            const ticketCode = generateCode('TKT');
+            return {
+              ticketCode,
+              qrPayload: signQrPayload(ticketCode, params.qrSecret),
+              orderId: order.id,
+              orderItemId: item.id,
+              eventId: order.eventId,
+              ticketTierId: item.ticketTierId,
+              userId: order.userId,
+              status: 'VALID' as const,
+            };
+          }),
+        );
+
+        if (ticketsToInsert.length > 0) {
+          await tx.insert(tickets).values(ticketsToInsert);
+        }
+
+        return { expiredNow: false as const, order: paidOrder };
+      });
+
+      return result;
+    } catch (err) {
+      if (
+        hasPgCode(err, '23505') &&
+        getPgConstraint(err) === 'uq_orders_payment_reference'
+      ) {
+        throw new ConflictException('Payment reference has already been used');
       }
-
-      return { expiredNow: false as const, order: paidOrder };
-    });
-
-    return result;
+      throw err;
+    }
   }
 
   async cancelAtomic(orderId: string, user: AuthenticatedUser) {
@@ -333,6 +411,20 @@ export class OrdersRepository {
       }
 
       await this.assertCanAccessOrder(tx, order, user);
+
+      const now = new Date();
+      if (order.status === 'PENDING' && order.expiresAt <= now) {
+        const releasedItems = await this.releaseOrderQuota(tx, order.id);
+        await tx
+          .update(orders)
+          .set({ status: 'EXPIRED' })
+          .where(eq(orders.id, order.id));
+        return {
+          expiredNow: true as const,
+          eventId: order.eventId,
+          releasedItems,
+        };
+      }
 
       if (order.status !== 'PENDING') {
         throw new ConflictException('Only PENDING orders can be cancelled');
@@ -352,7 +444,7 @@ export class OrdersRepository {
           updatedAt: orders.updatedAt,
         });
 
-      return { cancelled, releasedItems };
+      return { expiredNow: false as const, cancelled, releasedItems };
     });
   }
 

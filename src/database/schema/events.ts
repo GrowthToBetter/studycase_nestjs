@@ -1,4 +1,12 @@
-import { index, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import {
+  check,
+  index,
+  text,
+  timestamp,
+  uuid,
+  varchar,
+} from 'drizzle-orm/pg-core';
 import { eventTicketSchema } from './pg-schema';
 import { users } from './users';
 
@@ -34,5 +42,6 @@ export const events = eventTicketSchema.table(
     index('idx_events_organizer_id').on(table.organizerId),
     index('idx_events_status_start_at').on(table.status, table.startAt),
     index('idx_events_created_at').on(table.createdAt),
+    check('chk_events_date_range', sql`${table.endAt} > ${table.startAt}`),
   ],
 );

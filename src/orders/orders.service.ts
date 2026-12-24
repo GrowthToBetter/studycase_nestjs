@@ -40,8 +40,12 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
+    // Fail fast on startup in production if signing secrets are missing
+    getQrSecret(this.configService.get<string>('QR_SECRET'));
+    getWebhookSecret(this.configService.get<string>('WEBHOOK_SECRET'));
+
     const intervalMs = Number(
-      this.configService.get<string>('ORDER_EXPIRY_SWEEP_MS') ?? 60_000,
+      this.configService.get<string>('ORDER_EXPIRY_SWEEP_MS') ?? 15_000,
     );
     if (intervalMs > 0) {
       this.expirationTimer = setInterval(() => {
@@ -146,19 +150,18 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
 
   async handlePaymentWebhook(
     signature: string | undefined,
+    timestamp: string | undefined,
+    rawBody: string,
     dto: PaymentWebhookDto,
   ) {
     const webhookSecret = getWebhookSecret(
       this.configService.get<string>('WEBHOOK_SECRET'),
     );
-    const canonicalPayload = JSON.stringify({
-      orderId: dto.orderId,
-      paymentMethod: dto.paymentMethod ?? null,
-      paymentReference: dto.paymentReference ?? null,
-    });
 
-    if (!verifyWebhookSignature(canonicalPayload, signature, webhookSecret)) {
-      throw new UnauthorizedException('Invalid webhook signature');
+    if (
+      !verifyWebhookSignature(rawBody, timestamp, signature, webhookSecret)
+    ) {
+      throw new UnauthorizedException('Invalid or expired webhook signature');
     }
 
     const qrSecret = getQrSecret(this.configService.get<string>('QR_SECRET'));
@@ -208,7 +211,10 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     const { items, totalItems } = await this.ordersRepository.findPaginated({
       page,
       size,
-      userId: user.role === 'ATTENDEE' ? user.id : undefined,
+      userId:
+        user.role !== 'ADMIN' && user.role !== 'ORGANIZER'
+          ? user.id
+          : undefined,
       organizerId: user.role === 'ORGANIZER' ? user.id : undefined,
       eventId: query.eventId,
       status: query.status,
@@ -252,25 +258,45 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async cancel(orderId: string, user: AuthenticatedUser) {
-    const { cancelled, releasedItems } =
-      await this.ordersRepository.cancelAtomic(orderId, user);
-    await this.cacheService.invalidateEventDashboard(cancelled.eventId);
-    this.waitlistService.enqueueQuotaReleaseNotifications(releasedItems);
+    const result = await this.ordersRepository.cancelAtomic(orderId, user);
+    if (result.expiredNow) {
+      await this.cacheService.invalidateEventDashboard(result.eventId);
+      this.waitlistService.enqueueQuotaReleaseNotifications(
+        result.releasedItems,
+      );
+      throw new ConflictException(
+        'Order cannot be cancelled because it is already EXPIRED',
+      );
+    }
+
+    await this.cacheService.invalidateEventDashboard(result.cancelled.eventId);
+    this.waitlistService.enqueueQuotaReleaseNotifications(result.releasedItems);
     return {
-      id: cancelled.id,
-      orderCode: cancelled.orderCode,
-      status: cancelled.status,
-      updatedAt: cancelled.updatedAt,
+      id: result.cancelled.id,
+      orderCode: result.cancelled.orderCode,
+      status: result.cancelled.status,
+      updatedAt: result.cancelled.updatedAt,
     };
   }
 
   async expireOverdueOrders(): Promise<number> {
-    const { eventIds, releasedItems } =
-      await this.ordersRepository.expireOverdueOrders();
-    if (eventIds.length > 0) {
+    const batchSize = 50;
+    const maxBatches = 20;
+    let totalExpired = 0;
+
+    for (let batch = 0; batch < maxBatches; batch++) {
+      const { eventIds, releasedItems } =
+        await this.ordersRepository.expireOverdueOrders(batchSize);
+
+      if (eventIds.length === 0) break;
+
+      totalExpired += eventIds.length;
       await this.cacheService.invalidateEventDashboards(eventIds);
       this.waitlistService.enqueueQuotaReleaseNotifications(releasedItems);
+
+      if (eventIds.length < batchSize) break;
     }
-    return eventIds.length;
+
+    return totalExpired;
   }
 }

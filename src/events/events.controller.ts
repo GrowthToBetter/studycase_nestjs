@@ -30,6 +30,7 @@ import {
   okPaginated,
 } from '../common/dto/api-response.dto';
 import { AuthGuard } from '../common/guards/auth.guard';
+import { OptionalAuthGuard } from '../common/guards/optional-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { CreateEventDto } from './dto/create-event.dto';
 import { ListEventsQueryDto } from './dto/list-events-query.dto';
@@ -77,6 +78,7 @@ export class EventsController {
   }
 
   @Get()
+  @UseGuards(OptionalAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List events with pagination and filters' })
   @ApiResponse({ status: 200, description: 'Get events success' })
@@ -85,12 +87,16 @@ export class EventsController {
     description: 'Invalid query parameters',
     type: ErrorResponseDto,
   })
-  async findAll(@Query() query: ListEventsQueryDto) {
-    const { items, paging } = await this.eventsService.findAll(query);
+  async findAll(
+    @Query() query: ListEventsQueryDto,
+    @CurrentUser() user?: AuthenticatedUser,
+  ) {
+    const { items, paging } = await this.eventsService.findAll(query, user);
     return okPaginated(items, paging, 'Get events success', HttpStatus.OK);
   }
 
   @Get(':id')
+  @UseGuards(OptionalAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get event detail by ID' })
   @ApiParam({ name: 'id', format: 'uuid' })
@@ -105,8 +111,11 @@ export class EventsController {
     description: 'Event not found',
     type: ErrorResponseDto,
   })
-  async findOne(@Param('id', ParseUUIDPipe) id: string) {
-    const data = await this.eventsService.findOne(id);
+  async findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user?: AuthenticatedUser,
+  ) {
+    const data = await this.eventsService.findOne(id, user);
     return ok(data, 'Get event detail success', HttpStatus.OK);
   }
 

@@ -1,5 +1,13 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { eventStatusEnum } from '../../database/schema';
 import { EventStatus } from './create-event.dto';
 
@@ -22,8 +30,9 @@ export class ListEventsQueryDto {
   @IsIn(eventStatusEnum.enumValues, { message: 'Invalid status filter' })
   status?: EventStatus;
 
-  @ApiPropertyOptional({ description: 'Search by title or venue' })
+  @ApiPropertyOptional({ description: 'Search by title or venue', maxLength: 100 })
   @IsOptional()
   @IsString()
+  @MaxLength(100)
   search?: string;
 }

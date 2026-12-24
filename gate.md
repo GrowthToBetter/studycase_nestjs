@@ -44,7 +44,7 @@ Response Body Error (409 / 422):
 Endpoint: GET /api/events/:eventId/gates
 Headers:
 Authorization - Bearer <token>
-Role: ADMIN, ORGANIZER, STAFF
+Role: ADMIN, ORGANIZER (event owner), STAFF / GATE_STAFF (assigned gates only)
 Query Params:
 - isActive (optional: true | false)
 Response Body Success:
@@ -142,5 +142,30 @@ Response Body Error (403 / 404):
   "status": 404,
   "data": null,
   "message": "Gate not found"
+}
+```
+
+## Assign Allowed Ticket Tiers to Gate API
+Endpoint: PUT /api/events/:eventId/gates/:gateId/tiers
+Headers:
+Authorization - Bearer <token>
+Role: ADMIN, ORGANIZER (event owner)
+Request Body:
+```json
+{
+  "ticketTierIds": ["770e8400-e29b-41d4-a716-446655440001"]
+}
+```
+
+## Assign Gate Staff to Gate API
+Endpoint: PUT /api/events/:eventId/gates/:gateId/staff
+Headers:
+Authorization - Bearer <token>
+Role: ADMIN, ORGANIZER (event owner)
+Note: Fail-closed enforcement — `STAFF`/`GATE_STAFF` users must be explicitly assigned to a gate to view or scan at it.
+Request Body:
+```json
+{
+  "staffIds": ["550e8400-e29b-41d4-a716-446655440002"]
 }
 ```

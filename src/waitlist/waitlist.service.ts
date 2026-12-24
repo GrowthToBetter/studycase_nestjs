@@ -83,7 +83,10 @@ export class WaitlistService implements OnModuleDestroy {
     const { items, totalItems } = await this.waitlistRepository.findPaginated({
       page,
       size,
-      userId: user.role === 'ATTENDEE' ? user.id : undefined,
+      userId:
+        user.role !== 'ADMIN' && user.role !== 'ORGANIZER'
+          ? user.id
+          : undefined,
       organizerId: user.role === 'ORGANIZER' ? user.id : undefined,
       eventId: query.eventId,
       tierId: query.tierId,

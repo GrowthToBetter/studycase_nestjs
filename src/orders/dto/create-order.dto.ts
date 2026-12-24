@@ -1,10 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsInt,
   IsUUID,
+  Max,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -14,9 +16,10 @@ export class CreateOrderItemDto {
   @IsUUID()
   ticketTierId: string;
 
-  @ApiProperty({ example: 2, minimum: 1 })
+  @ApiProperty({ example: 2, minimum: 1, maximum: 100 })
   @IsInt()
   @Min(1)
+  @Max(100)
   quantity: number;
 }
 
@@ -25,9 +28,10 @@ export class CreateOrderDto {
   @IsUUID()
   eventId: string;
 
-  @ApiProperty({ type: [CreateOrderItemDto] })
+  @ApiProperty({ type: [CreateOrderItemDto], maxItems: 20 })
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayMaxSize(20)
   @ValidateNested({ each: true })
   @Type(() => CreateOrderItemDto)
   items: CreateOrderItemDto[];

@@ -17,6 +17,7 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import {
   AuthenticatedUser,
   CurrentUser,
@@ -36,12 +37,13 @@ import { ExportsService } from './exports.service';
 @ApiTags('Exports')
 @Controller('exports')
 @UseGuards(AuthGuard, RolesGuard)
-@Roles('ADMIN', 'ORGANIZER', 'STAFF')
+@Roles('ADMIN', 'ORGANIZER')
 @ApiBearerAuth()
 export class ExportsController {
   constructor(private readonly exportsService: ExportsService) {}
 
   @Post()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
     summary: 'Queue an async CSV export job (ATTENDEES or CHECKIN_LOGS)',
@@ -59,7 +61,7 @@ export class ExportsController {
   })
   @ApiResponse({
     status: 403,
-    description: 'Forbidden: requires ADMIN, event owner, or STAFF',
+    description: 'Forbidden: requires ADMIN or event owner ORGANIZER',
     type: ErrorResponseDto,
   })
   @ApiResponse({

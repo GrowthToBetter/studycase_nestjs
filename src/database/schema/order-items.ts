@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
+  check,
   index,
   integer,
   timestamp,
@@ -33,5 +35,14 @@ export const orderItems = eventTicketSchema.table(
       table.ticketTierId,
     ),
     index('idx_order_items_tier_id').on(table.ticketTierId),
+    check('chk_order_items_quantity_positive', sql`${table.quantity} >= 1`),
+    check(
+      'chk_order_items_unit_price_non_negative',
+      sql`${table.unitPrice} >= 0`,
+    ),
+    check(
+      'chk_order_items_subtotal_non_negative',
+      sql`${table.subtotal} >= 0`,
+    ),
   ],
 );

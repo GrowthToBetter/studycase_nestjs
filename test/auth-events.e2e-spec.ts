@@ -184,7 +184,18 @@ describe('Auth & Events API (e2e)', () => {
         .expect(403);
     });
 
-    it('POST /api/events returns 422 when endAt <= startAt', async () => {
+    it('POST /api/events rejects whitespace-only title/venue with 400 and endAt <= startAt with 422', async () => {
+      await request(app.getHttpServer())
+        .post('/api/events')
+        .set('Authorization', `Bearer ${organizer1Token}`)
+        .send({
+          title: '   ',
+          venue: 'JCC',
+          startAt: '2026-12-20T09:00:00.000Z',
+          endAt: '2026-12-20T18:00:00.000Z',
+        })
+        .expect(400);
+
       await request(app.getHttpServer())
         .post('/api/events')
         .set('Authorization', `Bearer ${organizer1Token}`)
@@ -218,9 +229,16 @@ describe('Auth & Events API (e2e)', () => {
       createdEventIds.push(eventId);
     });
 
-    it('GET /api/events supports pagination, status, and search filters', async () => {
+    it('GET /api/events hides DRAFT from anonymous callers and shows own DRAFT to owner', async () => {
+      const publicDraftRes = await request(app.getHttpServer())
+        .get('/api/events')
+        .query({ page: 1, size: 10, status: 'DRAFT', search: String(runId) })
+        .expect(200);
+      expect((publicDraftRes.body as ApiBody<unknown[]>).data).toHaveLength(0);
+
       const res = await request(app.getHttpServer())
         .get('/api/events')
+        .set('Authorization', `Bearer ${organizer1Token}`)
         .query({ page: 1, size: 10, status: 'DRAFT', search: String(runId) })
         .expect(200);
 
@@ -235,9 +253,14 @@ describe('Auth & Events API (e2e)', () => {
         .expect(400);
     });
 
-    it('GET /api/events/:id returns detail, 400 on bad UUID, 404 on unknown UUID', async () => {
+    it('GET /api/events/:id hides DRAFT from public (404), shows to owner, and validates UUID', async () => {
+      await request(app.getHttpServer())
+        .get(`/api/events/${eventId}`)
+        .expect(404);
+
       const res = await request(app.getHttpServer())
         .get(`/api/events/${eventId}`)
+        .set('Authorization', `Bearer ${organizer1Token}`)
         .expect(200);
       expect((res.body as ApiBody<{ id: string }>).data.id).toBe(eventId);
 

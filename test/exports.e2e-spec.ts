@@ -36,27 +36,31 @@ describe('Async CSV Export API (e2e)', () => {
   const createdUserIds: string[] = [];
   const createdEventIds: string[] = [];
 
+  let adminToken = '';
   let organizerToken = '';
   let otherOrgToken = '';
   let staffToken = '';
+  let staffId = '';
   let attendeeToken = '';
   let eventId = '';
   let tierId = '';
   let gateId = '';
   let ticketCode = '';
+  let qrPayload = '';
 
   const registerAndLogin = async (email: string, role: string) => {
     const reg = await request(app.getHttpServer())
       .post('/api/auth/register')
       .send({ name: `Export ${role}`, email, password, role })
       .expect(201);
-    createdUserIds.push((reg.body as ApiBody<{ id: string }>).data.id);
+    const id = (reg.body as ApiBody<{ id: string }>).data.id;
+    createdUserIds.push(id);
 
     const login = await request(app.getHttpServer())
       .post('/api/auth/login')
       .send({ email, password })
       .expect(200);
-    return (login.body as ApiBody<{ token: string }>).data.token;
+    return { id, token: (login.body as ApiBody<{ token: string }>).data.token };
   };
 
   const waitForCompletion = async (jobId: string, token: string) => {
@@ -91,13 +95,19 @@ describe('Async CSV Export API (e2e)', () => {
 
     db = app.get<DrizzleDB>(DRIZZLE);
 
-    [organizerToken, otherOrgToken, staffToken, attendeeToken] =
-      await Promise.all([
-        registerAndLogin(`e2e-exp-org-${runId}@example.com`, 'ORGANIZER'),
-        registerAndLogin(`e2e-exp-org2-${runId}@example.com`, 'ORGANIZER'),
-        registerAndLogin(`e2e-exp-staff-${runId}@example.com`, 'STAFF'),
-        registerAndLogin(`e2e-exp-att-${runId}@example.com`, 'ATTENDEE'),
-      ]);
+    const [adm, org, otherOrg, staff, att] = await Promise.all([
+      registerAndLogin(`e2e-exp-adm-${runId}@example.com`, 'ADMIN'),
+      registerAndLogin(`e2e-exp-org-${runId}@example.com`, 'ORGANIZER'),
+      registerAndLogin(`e2e-exp-org2-${runId}@example.com`, 'ORGANIZER'),
+      registerAndLogin(`e2e-exp-staff-${runId}@example.com`, 'STAFF'),
+      registerAndLogin(`e2e-exp-att-${runId}@example.com`, 'ATTENDEE'),
+    ]);
+    adminToken = adm.token;
+    organizerToken = org.token;
+    otherOrgToken = otherOrg.token;
+    staffToken = staff.token;
+    staffId = staff.id;
+    attendeeToken = att.token;
 
     const eventRes = await request(app.getHttpServer())
       .post('/api/events')
@@ -128,6 +138,12 @@ describe('Async CSV Export API (e2e)', () => {
     tierId = (tierRes.body as ApiBody<{ id: string }>).data.id;
     gateId = (gateRes.body as ApiBody<{ id: string }>).data.id;
 
+    await request(app.getHttpServer())
+      .put(`/api/events/${eventId}/gates/${gateId}/staff`)
+      .set('Authorization', `Bearer ${organizerToken}`)
+      .send({ staffIds: [staffId] })
+      .expect(200);
+
     // Book, pay, and check-in 1 ticket
     const orderRes = await request(app.getHttpServer())
       .post('/api/orders')
@@ -139,7 +155,7 @@ describe('Async CSV Export API (e2e)', () => {
 
     await request(app.getHttpServer())
       .post(`/api/orders/${orderId}/pay`)
-      .set('Authorization', `Bearer ${attendeeToken}`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({})
       .expect(200);
 
@@ -148,13 +164,16 @@ describe('Async CSV Export API (e2e)', () => {
       .set('Authorization', `Bearer ${attendeeToken}`)
       .query({ orderId })
       .expect(200);
-    ticketCode = (tRes.body as ApiBody<Array<{ ticketCode: string }>>).data[0]
-      .ticketCode;
+    const issuedTicket = (
+      tRes.body as ApiBody<Array<{ ticketCode: string; qrPayload: string }>>
+    ).data[0];
+    ticketCode = issuedTicket.ticketCode;
+    qrPayload = issuedTicket.qrPayload;
 
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staffToken}`)
-      .send({ eventId, gateId, ticketCode })
+      .send({ eventId, gateId, qrPayload })
       .expect(200);
   });
 
@@ -182,6 +201,12 @@ describe('Async CSV Export API (e2e)', () => {
     await request(app.getHttpServer())
       .post('/api/exports')
       .set('Authorization', `Bearer ${attendeeToken}`)
+      .send({ type: 'ATTENDEES', eventId })
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .post('/api/exports')
+      .set('Authorization', `Bearer ${staffToken}`)
       .send({ type: 'ATTENDEES', eventId })
       .expect(403);
 

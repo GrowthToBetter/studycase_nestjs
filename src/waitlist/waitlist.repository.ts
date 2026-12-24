@@ -137,7 +137,7 @@ export class WaitlistRepository {
 
       for (const row of waitingRows) {
         const available = remaining.get(row.ticketTierId) ?? 0;
-        if (available <= 0) continue;
+        if (available < row.quantity) continue;
 
         selected.push({
           id: row.id,

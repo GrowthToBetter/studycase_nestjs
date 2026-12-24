@@ -37,6 +37,7 @@ describe('Orders & Tickets API (e2e)', () => {
   const createdUserIds: string[] = [];
   const createdEventIds: string[] = [];
 
+  let adminToken = '';
   let organizerToken = '';
   let attendeeAToken = '';
   let attendeeBToken = '';
@@ -74,11 +75,13 @@ describe('Orders & Tickets API (e2e)', () => {
     db = app.get<DrizzleDB>(DRIZZLE);
     ordersService = app.get<OrdersService>(OrdersService);
 
-    [organizerToken, attendeeAToken, attendeeBToken] = await Promise.all([
-      registerAndLogin(`e2e-ot-org-${runId}@example.com`, 'ORGANIZER'),
-      registerAndLogin(`e2e-ot-attA-${runId}@example.com`, 'ATTENDEE'),
-      registerAndLogin(`e2e-ot-attB-${runId}@example.com`, 'ATTENDEE'),
-    ]);
+    [adminToken, organizerToken, attendeeAToken, attendeeBToken] =
+      await Promise.all([
+        registerAndLogin(`e2e-ot-adm-${runId}@example.com`, 'ADMIN'),
+        registerAndLogin(`e2e-ot-org-${runId}@example.com`, 'ORGANIZER'),
+        registerAndLogin(`e2e-ot-attA-${runId}@example.com`, 'ATTENDEE'),
+        registerAndLogin(`e2e-ot-attB-${runId}@example.com`, 'ATTENDEE'),
+      ]);
 
     const [draftRes, pubRes] = await Promise.all([
       request(app.getHttpServer())
@@ -189,7 +192,7 @@ describe('Orders & Tickets API (e2e)', () => {
     expect(firstBody.data.items).toHaveLength(1);
     paidOrderId = firstBody.data.id;
 
-    // Replay by Attendee A returns the exact same order without deducting quota again
+    // Replay by Attendee A with exact same payload returns the same order without deducting quota again
     const replay = await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${attendeeAToken}`)
@@ -197,6 +200,14 @@ describe('Orders & Tickets API (e2e)', () => {
       .send({ eventId, items: [{ ticketTierId: vipTierId, quantity: 2 }] })
       .expect(201);
     expect((replay.body as ApiBody<{ id: string }>).data.id).toBe(paidOrderId);
+
+    // Replay by Attendee A with a DIFFERENT payload must fail with 409 Conflict
+    await request(app.getHttpServer())
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${attendeeAToken}`)
+      .set('Idempotency-Key', sharedKey)
+      .send({ eventId, items: [{ ticketTierId: vipTierId, quantity: 3 }] })
+      .expect(409);
 
     // Different user (Attendee B) using the SAME Idempotency-Key succeeds with a distinct order
     const userBOrder = await request(app.getHttpServer())
@@ -216,7 +227,14 @@ describe('Orders & Tickets API (e2e)', () => {
     expect(tier.availableQuota).toBe(7);
   });
 
-  it('POST /api/orders/:id/pay confirms order, issues tickets, and enforces ownership/state', async () => {
+  it('POST /api/orders/:id/pay blocks self-payment (403) and allows ADMIN confirmation', async () => {
+    // Attendee cannot self-pay their own order (must use HMAC payment webhook)
+    await request(app.getHttpServer())
+      .post(`/api/orders/${paidOrderId}/pay`)
+      .set('Authorization', `Bearer ${attendeeAToken}`)
+      .send({ paymentMethod: 'VIRTUAL_ACCOUNT' })
+      .expect(403);
+
     await request(app.getHttpServer())
       .post(`/api/orders/${paidOrderId}/pay`)
       .set('Authorization', `Bearer ${attendeeBToken}`)
@@ -225,7 +243,7 @@ describe('Orders & Tickets API (e2e)', () => {
 
     const payRes = await request(app.getHttpServer())
       .post(`/api/orders/${paidOrderId}/pay`)
-      .set('Authorization', `Bearer ${attendeeAToken}`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({
         paymentMethod: 'VIRTUAL_ACCOUNT',
         paymentReference: `PAY-${runId}`,
@@ -239,7 +257,7 @@ describe('Orders & Tickets API (e2e)', () => {
     // Paying again returns 409
     await request(app.getHttpServer())
       .post(`/api/orders/${paidOrderId}/pay`)
-      .set('Authorization', `Bearer ${attendeeAToken}`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({})
       .expect(409);
 
@@ -333,7 +351,7 @@ describe('Orders & Tickets API (e2e)', () => {
 
     await request(app.getHttpServer())
       .post(`/api/orders/${exp2Id}/pay`)
-      .set('Authorization', `Bearer ${attendeeAToken}`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({})
       .expect(409);
 

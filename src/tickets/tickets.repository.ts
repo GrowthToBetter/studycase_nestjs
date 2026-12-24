@@ -1,7 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, count, desc, eq, exists, gte, lte, SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../database/database.module';
-import { events, tickets } from '../database/schema';
+import {
+  events,
+  gates,
+  gateStaffAssignments,
+  tickets,
+} from '../database/schema';
 import { TicketStatus } from './dto/list-tickets-query.dto';
 
 @Injectable()
@@ -13,6 +18,7 @@ export class TicketsRepository {
     size: number;
     userId?: string;
     organizerId?: string;
+    staffId?: string;
     eventId?: string;
     orderId?: string;
     status?: TicketStatus;
@@ -35,6 +41,25 @@ export class TicketsRepository {
               and(
                 eq(events.id, tickets.eventId),
                 eq(events.organizerId, params.organizerId),
+              ),
+            ),
+        ),
+      );
+    }
+    if (params.staffId) {
+      conditions.push(
+        exists(
+          this.db
+            .select({ id: gates.id })
+            .from(gates)
+            .innerJoin(
+              gateStaffAssignments,
+              eq(gateStaffAssignments.gateId, gates.id),
+            )
+            .where(
+              and(
+                eq(gates.eventId, tickets.eventId),
+                eq(gateStaffAssignments.staffId, params.staffId),
               ),
             ),
         ),
@@ -96,5 +121,27 @@ export class TicketsRepository {
       .limit(1);
 
     return ticket ?? null;
+  }
+
+  async isStaffAssignedToEvent(
+    staffId: string,
+    eventId: string,
+  ): Promise<boolean> {
+    const [row] = await this.db
+      .select({ id: gates.id })
+      .from(gates)
+      .innerJoin(
+        gateStaffAssignments,
+        eq(gateStaffAssignments.gateId, gates.id),
+      )
+      .where(
+        and(
+          eq(gates.eventId, eventId),
+          eq(gateStaffAssignments.staffId, staffId),
+        ),
+      )
+      .limit(1);
+
+    return Boolean(row);
   }
 }

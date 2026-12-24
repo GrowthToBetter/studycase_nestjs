@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
+  check,
   index,
   integer,
   text,
@@ -42,5 +44,18 @@ export const ticketTiers = eventTicketSchema.table(
   (table) => [
     uniqueIndex('uq_ticket_tiers_event_name').on(table.eventId, table.name),
     index('idx_ticket_tiers_event_status').on(table.eventId, table.status),
+    check('chk_ticket_tiers_price_non_negative', sql`${table.price} >= 0`),
+    check(
+      'chk_ticket_tiers_total_quota_positive',
+      sql`${table.totalQuota} >= 1`,
+    ),
+    check(
+      'chk_ticket_tiers_available_quota_bounds',
+      sql`${table.availableQuota} >= 0 AND ${table.availableQuota} <= ${table.totalQuota}`,
+    ),
+    check(
+      'chk_ticket_tiers_sale_window',
+      sql`${table.saleStartAt} IS NULL OR ${table.saleEndAt} IS NULL OR ${table.saleEndAt} > ${table.saleStartAt}`,
+    ),
   ],
 );

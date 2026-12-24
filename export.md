@@ -4,7 +4,7 @@
 Endpoint: POST /api/exports
 Headers:
 Authorization - Bearer <token>
-Role: ADMIN, ORGANIZER, STAFF
+Role: ADMIN, ORGANIZER (event owner)
 Request Body:
 ```json
 {
@@ -43,7 +43,7 @@ Response Body Error (400 / 403 / 404):
 Endpoint: GET /api/exports
 Headers:
 Authorization - Bearer <token>
-Role: ADMIN, ORGANIZER, STAFF
+Role: ADMIN, ORGANIZER (event owner)
 Query Params:
 - page (optional, default: 1)
 - size (optional, default: 10)
@@ -79,7 +79,7 @@ Response Body Success:
 Endpoint: GET /api/exports/:jobId
 Headers:
 Authorization - Bearer <token>
-Role: ADMIN, ORGANIZER (requester/event owner), STAFF (requester)
+Role: ADMIN, ORGANIZER (requester/event owner)
 Response Body Success:
 ```json
 {

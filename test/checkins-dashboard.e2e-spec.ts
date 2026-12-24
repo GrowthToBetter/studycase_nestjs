@@ -37,29 +37,33 @@ describe('Check-in & Dashboard API (e2e)', () => {
   const createdUserIds: string[] = [];
   const createdEventIds: string[] = [];
 
+  let adminToken = '';
   let organizerToken = '';
   let otherOrgToken = '';
   let staffToken = '';
+  let staffId = '';
   let attendeeToken = '';
   let eventId = '';
   let vipTierId = '';
   let activeGateId = '';
   let inactiveGateId = '';
   let ticketCode1 = '';
-  let ticketCode2 = '';
+  let qrPayload1 = '';
+  let qrPayload2 = '';
 
   const registerAndLogin = async (email: string, role: string) => {
     const reg = await request(app.getHttpServer())
       .post('/api/auth/register')
       .send({ name: `User ${role}`, email, password, role })
       .expect(201);
-    createdUserIds.push((reg.body as ApiBody<{ id: string }>).data.id);
+    const id = (reg.body as ApiBody<{ id: string }>).data.id;
+    createdUserIds.push(id);
 
     const login = await request(app.getHttpServer())
       .post('/api/auth/login')
       .send({ email, password })
       .expect(200);
-    return (login.body as ApiBody<{ token: string }>).data.token;
+    return { id, token: (login.body as ApiBody<{ token: string }>).data.token };
   };
 
   beforeAll(async () => {
@@ -74,13 +78,19 @@ describe('Check-in & Dashboard API (e2e)', () => {
     db = app.get<DrizzleDB>(DRIZZLE);
     ordersService = app.get<OrdersService>(OrdersService);
 
-    [organizerToken, otherOrgToken, staffToken, attendeeToken] =
-      await Promise.all([
-        registerAndLogin(`e2e-cd-org-${runId}@example.com`, 'ORGANIZER'),
-        registerAndLogin(`e2e-cd-org2-${runId}@example.com`, 'ORGANIZER'),
-        registerAndLogin(`e2e-cd-staff-${runId}@example.com`, 'STAFF'),
-        registerAndLogin(`e2e-cd-att-${runId}@example.com`, 'ATTENDEE'),
-      ]);
+    const [adm, org, otherOrg, staff, att] = await Promise.all([
+      registerAndLogin(`e2e-cd-adm-${runId}@example.com`, 'ADMIN'),
+      registerAndLogin(`e2e-cd-org-${runId}@example.com`, 'ORGANIZER'),
+      registerAndLogin(`e2e-cd-org2-${runId}@example.com`, 'ORGANIZER'),
+      registerAndLogin(`e2e-cd-staff-${runId}@example.com`, 'STAFF'),
+      registerAndLogin(`e2e-cd-att-${runId}@example.com`, 'ATTENDEE'),
+    ]);
+    adminToken = adm.token;
+    organizerToken = org.token;
+    otherOrgToken = otherOrg.token;
+    staffToken = staff.token;
+    staffId = staff.id;
+    attendeeToken = att.token;
 
     const eventRes = await request(app.getHttpServer())
       .post('/api/events')
@@ -123,6 +133,20 @@ describe('Check-in & Dashboard API (e2e)', () => {
     activeGateId = (activeGateRes.body as ApiBody<{ id: string }>).data.id;
     inactiveGateId = (inactiveGateRes.body as ApiBody<{ id: string }>).data.id;
 
+    // Assign staff to both gates (fail-closed gate assignment)
+    await Promise.all([
+      request(app.getHttpServer())
+        .put(`/api/events/${eventId}/gates/${activeGateId}/staff`)
+        .set('Authorization', `Bearer ${organizerToken}`)
+        .send({ staffIds: [staffId] })
+        .expect(200),
+      request(app.getHttpServer())
+        .put(`/api/events/${eventId}/gates/${inactiveGateId}/staff`)
+        .set('Authorization', `Bearer ${organizerToken}`)
+        .send({ staffIds: [staffId] })
+        .expect(200),
+    ]);
+
     // Create and pay an order for 2 tickets
     const orderRes = await request(app.getHttpServer())
       .post('/api/orders')
@@ -134,7 +158,7 @@ describe('Check-in & Dashboard API (e2e)', () => {
 
     await request(app.getHttpServer())
       .post(`/api/orders/${orderId}/pay`)
-      .set('Authorization', `Bearer ${attendeeToken}`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({ paymentMethod: 'VIRTUAL_ACCOUNT' })
       .expect(200);
 
@@ -143,10 +167,14 @@ describe('Check-in & Dashboard API (e2e)', () => {
       .set('Authorization', `Bearer ${attendeeToken}`)
       .query({ orderId })
       .expect(200);
-    const list = (ticketsRes.body as ApiBody<Array<{ ticketCode: string }>>)
-      .data;
+    const list = (
+      ticketsRes.body as ApiBody<
+        Array<{ ticketCode: string; qrPayload: string }>
+      >
+    ).data;
     ticketCode1 = list[0].ticketCode;
-    ticketCode2 = list[1].ticketCode;
+    qrPayload1 = list[0].qrPayload;
+    qrPayload2 = list[1].qrPayload;
   });
 
   afterAll(async () => {
@@ -166,25 +194,32 @@ describe('Check-in & Dashboard API (e2e)', () => {
     await app.close();
   });
 
-  it('POST /api/checkins/scan enforces RBAC, handles invalid/inactive cases, and prevents double-scan', async () => {
+  it('POST /api/checkins/scan enforces RBAC, requires signed QR for staff, handles invalid/inactive cases, and prevents double-scan', async () => {
     // Attendee cannot scan
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${attendeeToken}`)
-      .send({ eventId, gateId: activeGateId, ticketCode: ticketCode1 })
+      .send({ eventId, gateId: activeGateId, qrPayload: qrPayload1 })
       .expect(403);
+
+    // STAFF cannot bypass HMAC by sending raw ticketCode without qrPayload
+    await request(app.getHttpServer())
+      .post('/api/checkins/scan')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ eventId, gateId: activeGateId, ticketCode: ticketCode1 })
+      .expect(400);
 
     // Inactive gate -> 422 + GATE_INACTIVE audit log
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staffToken}`)
-      .send({ eventId, gateId: inactiveGateId, ticketCode: ticketCode1 })
+      .send({ eventId, gateId: inactiveGateId, qrPayload: qrPayload1 })
       .expect(422);
 
-    // Unknown ticket -> 404 + INVALID_TICKET audit log
+    // Unknown ticket (ADMIN manual ticketCode override) -> 404 + INVALID_TICKET audit log
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
-      .set('Authorization', `Bearer ${staffToken}`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({ eventId, gateId: activeGateId, ticketCode: 'TKT-NON-EXISTENT' })
       .expect(404);
 
@@ -192,7 +227,7 @@ describe('Check-in & Dashboard API (e2e)', () => {
     const scanOk = await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staffToken}`)
-      .send({ eventId, gateId: activeGateId, ticketCode: ticketCode1 })
+      .send({ eventId, gateId: activeGateId, qrPayload: qrPayload1 })
       .expect(200);
     expect((scanOk.body as ApiBody<{ status: string }>).data.status).toBe(
       'SUCCESS',
@@ -202,7 +237,7 @@ describe('Check-in & Dashboard API (e2e)', () => {
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staffToken}`)
-      .send({ eventId, gateId: activeGateId, ticketCode: ticketCode1 })
+      .send({ eventId, gateId: activeGateId, qrPayload: qrPayload1 })
       .expect(409);
   });
 
@@ -211,7 +246,7 @@ describe('Check-in & Dashboard API (e2e)', () => {
       request(app.getHttpServer())
         .post('/api/checkins/scan')
         .set('Authorization', `Bearer ${staffToken}`)
-        .send({ eventId, gateId: activeGateId, ticketCode: ticketCode2 }),
+        .send({ eventId, gateId: activeGateId, qrPayload: qrPayload2 }),
     );
 
     const results = await Promise.all(parallelScans);
@@ -370,7 +405,7 @@ describe('Check-in & Dashboard API (e2e)', () => {
 
     await request(app.getHttpServer())
       .post(`/api/orders/${order2Id}/pay`)
-      .set('Authorization', `Bearer ${attendeeToken}`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({})
       .expect(200);
 
@@ -389,13 +424,13 @@ describe('Check-in & Dashboard API (e2e)', () => {
       .set('Authorization', `Bearer ${attendeeToken}`)
       .query({ orderId: order2Id })
       .expect(200);
-    const newCode = (tRes.body as ApiBody<Array<{ ticketCode: string }>>)
-      .data[0].ticketCode;
+    const newQr = (tRes.body as ApiBody<Array<{ qrPayload: string }>>)
+      .data[0].qrPayload;
 
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${staffToken}`)
-      .send({ eventId, gateId: activeGateId, ticketCode: newCode })
+      .send({ eventId, gateId: activeGateId, qrPayload: newQr })
       .expect(200);
 
     // Dashboard immediately reflects checkedIn=3 after check-in invalidation
@@ -435,7 +470,23 @@ describe('Check-in & Dashboard API (e2e)', () => {
     await request(app.getHttpServer())
       .post('/api/checkins/scan')
       .set('Authorization', `Bearer ${otherOrgToken}`)
-      .send({ eventId, gateId: activeGateId, ticketCode: ticketCode1 })
+      .send({ eventId, gateId: activeGateId, qrPayload: qrPayload1 })
       .expect(403);
+
+    // STAFF is blocked from orders, waitlist, and event revenue dashboard (anti-IDOR)
+    await Promise.all([
+      request(app.getHttpServer())
+        .get('/api/orders')
+        .set('Authorization', `Bearer ${staffToken}`)
+        .expect(403),
+      request(app.getHttpServer())
+        .get('/api/waitlist')
+        .set('Authorization', `Bearer ${staffToken}`)
+        .expect(403),
+      request(app.getHttpServer())
+        .get(`/api/events/${eventId}/dashboard`)
+        .set('Authorization', `Bearer ${staffToken}`)
+        .expect(403),
+    ]);
   });
 });

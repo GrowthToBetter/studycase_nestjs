@@ -22,19 +22,24 @@ export class CacheService implements OnModuleDestroy {
     if (redisUrl) {
       this.redis = new Redis(redisUrl, {
         lazyConnect: true,
+        enableOfflineQueue: false,
         maxRetriesPerRequest: 1,
         connectTimeout: 3000,
-        retryStrategy: (times) =>
-          times > 2 ? null : Math.min(times * 200, 1000),
+        retryStrategy: (times) => Math.min(times * 500, 30_000),
       });
       this.redisAvailable = true;
 
       this.redis.on('error', (err) => {
+        if (this.redisAvailable) {
+          this.logger.warn(`Redis unavailable, using fallback: ${err.message}`);
+        }
         this.redisAvailable = false;
-        this.logger.warn(`Redis unavailable, using fallback: ${err.message}`);
       });
 
       this.redis.on('ready', () => {
+        if (!this.redisAvailable) {
+          this.logger.log('Redis connection restored');
+        }
         this.redisAvailable = true;
       });
     } else {
@@ -52,9 +57,13 @@ export class CacheService implements OnModuleDestroy {
     clearInterval(this.pruneTimer);
     this.memoryStore.clear();
     if (this.redis) {
-      try {
-        await this.redis.quit();
-      } catch {
+      if (this.redisAvailable) {
+        try {
+          await this.redis.quit();
+        } catch {
+          this.redis.disconnect();
+        }
+      } else {
         this.redis.disconnect();
       }
     }

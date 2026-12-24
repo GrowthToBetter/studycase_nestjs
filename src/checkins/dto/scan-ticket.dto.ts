@@ -13,7 +13,8 @@ export class ScanTicketDto {
   @ApiPropertyOptional({
     example: 'TKT-20261211-VIP-0001',
     maxLength: 64,
-    description: 'Ticket code (optional if qrPayload is provided)',
+    description:
+      'Ticket code (ADMIN manual override only; non-ADMIN scanners must provide signed qrPayload)',
   })
   @IsOptional()
   @IsString()

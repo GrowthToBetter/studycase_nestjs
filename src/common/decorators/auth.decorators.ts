@@ -8,6 +8,10 @@ import { userRoleEnum } from '../../database/schema';
 
 export type UserRole = (typeof userRoleEnum.enumValues)[number];
 
+export function isGateStaffRole(role: UserRole): boolean {
+  return role === 'STAFF' || role === 'GATE_STAFF';
+}
+
 export interface AuthenticatedUser {
   id: string;
   name: string;
@@ -19,6 +23,8 @@ export interface AuthenticatedUser {
 
 export interface AuthenticatedRequest extends Request {
   user?: AuthenticatedUser;
+  accessTokenHash?: string;
+  rawBody?: Buffer;
 }
 
 export const ROLES_KEY = 'roles';

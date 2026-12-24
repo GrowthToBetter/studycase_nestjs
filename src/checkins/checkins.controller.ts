@@ -33,7 +33,7 @@ import { ScanTicketDto } from './dto/scan-ticket.dto';
 @ApiTags('Check-ins')
 @Controller('checkins')
 @UseGuards(AuthGuard, RolesGuard)
-@Roles('ADMIN', 'ORGANIZER', 'STAFF')
+@Roles('ADMIN', 'ORGANIZER', 'STAFF', 'GATE_STAFF')
 @ApiBearerAuth()
 export class CheckinsController {
   constructor(private readonly checkinsService: CheckinsService) {}

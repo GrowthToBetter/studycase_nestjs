@@ -88,6 +88,7 @@ export class WaitlistController {
   }
 
   @Get('waitlist')
+  @Roles('ATTENDEE', 'ORGANIZER', 'ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List waitlist entries with pagination and filters' })
   @ApiResponse({ status: 200, description: 'Get waitlist entries success' })

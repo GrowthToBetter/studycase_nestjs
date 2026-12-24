@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
+  check,
   index,
   timestamp,
   uniqueIndex,
@@ -29,6 +31,7 @@ export const orders = eventTicketSchema.table(
       .notNull()
       .references(() => events.id, { onDelete: 'restrict' }),
     idempotencyKey: varchar('idempotency_key', { length: 128 }).notNull(),
+    requestHash: varchar('request_hash', { length: 64 }),
     status: orderStatusEnum('status').default('PENDING').notNull(),
     totalAmount: bigint('total_amount', { mode: 'number' }).notNull(),
     paymentMethod: varchar('payment_method', { length: 50 }),
@@ -48,6 +51,13 @@ export const orders = eventTicketSchema.table(
     uniqueIndex('uq_orders_user_idempotency_key').on(
       table.userId,
       table.idempotencyKey,
+    ),
+    uniqueIndex('uq_orders_payment_reference')
+      .on(table.paymentReference)
+      .where(sql`${table.paymentReference} IS NOT NULL`),
+    check(
+      'chk_orders_total_amount_non_negative',
+      sql`${table.totalAmount} >= 0`,
     ),
     index('idx_orders_event_status_created').on(
       table.eventId,

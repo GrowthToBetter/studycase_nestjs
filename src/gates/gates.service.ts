@@ -5,7 +5,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { AuthenticatedUser } from '../common/decorators/auth.decorators';
+import { CacheService } from '../cache/cache.service';
+import {
+  AuthenticatedUser,
+  isGateStaffRole,
+} from '../common/decorators/auth.decorators';
 import { hasPgCode } from '../common/utils/pg-error.util';
 import { EventsRepository } from '../events/events.repository';
 import {
@@ -22,19 +26,22 @@ export class GatesService {
   constructor(
     private readonly gatesRepository: GatesRepository,
     private readonly eventsRepository: EventsRepository,
+    private readonly cacheService: CacheService,
   ) {}
 
   async create(eventId: string, user: AuthenticatedUser, dto: CreateGateDto) {
     await this.assertEventManageable(eventId, user);
 
     try {
-      return await this.gatesRepository.create({
+      const created = await this.gatesRepository.create({
         eventId,
         name: dto.name.trim(),
         code: dto.code.trim(),
         location: dto.location ?? null,
         isActive: dto.isActive ?? true,
       });
+      await this.cacheService.invalidateEventDashboard(eventId);
+      return created;
     } catch (err) {
       if (hasPgCode(err, '23505')) {
         throw new ConflictException(
@@ -45,16 +52,30 @@ export class GatesService {
     }
   }
 
-  async findAll(eventId: string, query: ListGatesQueryDto) {
+  async findAll(
+    eventId: string,
+    user: AuthenticatedUser,
+    query: ListGatesQueryDto,
+  ) {
     const event = await this.eventsRepository.findById(eventId);
     if (!event) {
       throw new NotFoundException('Event not found');
     }
 
+    if (user.role === 'ORGANIZER' && event.organizerId !== user.id) {
+      throw new ForbiddenException(
+        'Forbidden: you do not have permission to view gates for this event',
+      );
+    }
+
     const isActive =
       query.isActive === undefined ? undefined : query.isActive === 'true';
 
-    return this.gatesRepository.findAllByEventId(eventId, isActive);
+    return this.gatesRepository.findAllByEventId(
+      eventId,
+      isActive,
+      isGateStaffRole(user.role) ? user.id : undefined,
+    );
   }
 
   async update(
@@ -74,12 +95,14 @@ export class GatesService {
     }
 
     try {
-      return await this.gatesRepository.update(gateId, eventId, {
+      const updated = await this.gatesRepository.update(gateId, eventId, {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.code !== undefined ? { code: dto.code.trim() } : {}),
         ...(dto.location !== undefined ? { location: dto.location } : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
       });
+      await this.cacheService.invalidateEventDashboard(eventId);
+      return updated;
     } catch (err) {
       if (hasPgCode(err, '23505')) {
         throw new ConflictException(
@@ -103,6 +126,7 @@ export class GatesService {
 
     try {
       await this.gatesRepository.deleteByIdAndEventId(gateId, eventId);
+      await this.cacheService.invalidateEventDashboard(eventId);
       return { id: gateId };
     } catch (err) {
       if (hasPgCode(err, '23503')) {
@@ -158,7 +182,7 @@ export class GatesService {
     );
     if (assigned === null) {
       throw new BadRequestException(
-        'One or more staffIds do not exist or do not have STAFF role',
+        'One or more staffIds do not exist or do not have STAFF/GATE_STAFF role',
       );
     }
 

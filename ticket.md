@@ -4,12 +4,13 @@
 Endpoint: GET /api/tickets
 Headers:
 Authorization - Bearer <token>
+Note: `qrPayload` (HMAC-SHA256 signed QR) is only returned to the ticket owner and `ADMIN`; it is masked (`null`) for `ORGANIZER` and `STAFF`/`GATE_STAFF`.
 Query Params:
 - page (optional, default: 1)
 - size (optional, default: 10)
 - eventId (optional: uuid)
 - orderId (optional: uuid)
-- status (optional: VALID | CHECKED_IN | CANCELLED)
+- status (optional: VALID | CHECKED_IN | CANCELLED | REVOKED)
 - tierId (optional: uuid)
 - gateId (optional: uuid — filters tickets checked in at a specific gate)
 - startDate (optional: ISO 8601 date-time)

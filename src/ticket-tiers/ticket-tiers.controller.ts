@@ -26,6 +26,7 @@ import {
 } from '../common/decorators/auth.decorators';
 import { ErrorResponseDto, ok } from '../common/dto/api-response.dto';
 import { AuthGuard } from '../common/guards/auth.guard';
+import { OptionalAuthGuard } from '../common/guards/optional-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { CreateTicketTierDto } from './dto/create-ticket-tier.dto';
 import { ListTicketTiersQueryDto } from './dto/list-ticket-tiers-query.dto';
@@ -85,6 +86,7 @@ export class TicketTiersController {
   }
 
   @Get()
+  @UseGuards(OptionalAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List ticket tiers for an event' })
   @ApiParam({ name: 'eventId', format: 'uuid' })
@@ -102,12 +104,14 @@ export class TicketTiersController {
   async findAll(
     @Param('eventId', ParseUUIDPipe) eventId: string,
     @Query() query: ListTicketTiersQueryDto,
+    @CurrentUser() user?: AuthenticatedUser,
   ) {
-    const data = await this.ticketTiersService.findAll(eventId, query);
+    const data = await this.ticketTiersService.findAll(eventId, query, user);
     return ok(data, 'Get ticket tiers success', HttpStatus.OK);
   }
 
   @Get(':tierId')
+  @UseGuards(OptionalAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get ticket tier detail' })
   @ApiParam({ name: 'eventId', format: 'uuid' })
@@ -126,8 +130,9 @@ export class TicketTiersController {
   async findOne(
     @Param('eventId', ParseUUIDPipe) eventId: string,
     @Param('tierId', ParseUUIDPipe) tierId: string,
+    @CurrentUser() user?: AuthenticatedUser,
   ) {
-    const data = await this.ticketTiersService.findOne(eventId, tierId);
+    const data = await this.ticketTiersService.findOne(eventId, tierId, user);
     return ok(data, 'Get ticket tier detail success', HttpStatus.OK);
   }
 

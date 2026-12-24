@@ -66,6 +66,25 @@ export class ExportsRepository {
       .where(eq(exportJobs.id, jobId));
   }
 
+  async markStaleProcessingJobsFailed(staleBefore: Date): Promise<number> {
+    const updated = await this.db
+      .update(exportJobs)
+      .set({
+        status: 'FAILED',
+        errorMessage: 'Export interrupted by server restart',
+        completedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(exportJobs.status, 'PROCESSING'),
+          lte(exportJobs.createdAt, staleBefore),
+        ),
+      )
+      .returning({ id: exportJobs.id });
+
+    return updated.length;
+  }
+
   async findById(jobId: string) {
     const [job] = await this.db
       .select()
@@ -134,6 +153,7 @@ export class ExportsRepository {
     gateId?: string;
     startDate?: Date;
     endDate?: Date;
+    limit: number;
   }) {
     const conditions: SQL[] = [eq(tickets.eventId, params.eventId)];
 
@@ -164,7 +184,8 @@ export class ExportsRepository {
       .innerJoin(ticketTiers, eq(tickets.ticketTierId, ticketTiers.id))
       .leftJoin(gates, eq(tickets.checkedInGateId, gates.id))
       .where(and(...conditions))
-      .orderBy(desc(tickets.createdAt));
+      .orderBy(desc(tickets.createdAt))
+      .limit(params.limit);
   }
 
   async fetchCheckinLogsForExport(params: {
@@ -174,6 +195,7 @@ export class ExportsRepository {
     gateId?: string;
     startDate?: Date;
     endDate?: Date;
+    limit: number;
   }) {
     const conditions: SQL[] = [eq(checkinAuditLogs.eventId, params.eventId)];
 
@@ -209,6 +231,7 @@ export class ExportsRepository {
       .innerJoin(users, eq(checkinAuditLogs.scannedBy, users.id))
       .leftJoin(ticketTiers, eq(checkinAuditLogs.ticketTierId, ticketTiers.id))
       .where(and(...conditions))
-      .orderBy(desc(checkinAuditLogs.scannedAt));
+      .orderBy(desc(checkinAuditLogs.scannedAt))
+      .limit(params.limit);
   }
 }

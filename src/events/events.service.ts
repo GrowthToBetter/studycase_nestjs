@@ -5,6 +5,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { CacheService } from '../cache/cache.service';
 import { AuthenticatedUser } from '../common/decorators/auth.decorators';
 import { hasPgCode } from '../common/utils/pg-error.util';
 import { CreateEventDto } from './dto/create-event.dto';
@@ -14,7 +15,10 @@ import { EventsRepository } from './events.repository';
 
 @Injectable()
 export class EventsService {
-  constructor(private readonly eventsRepository: EventsRepository) {}
+  constructor(
+    private readonly eventsRepository: EventsRepository,
+    private readonly cacheService: CacheService,
+  ) {}
 
   async create(organizerId: string, dto: CreateEventDto) {
     const startAt = new Date(dto.startAt);
@@ -35,15 +39,20 @@ export class EventsService {
     });
   }
 
-  async findAll(query: ListEventsQueryDto) {
+  async findAll(query: ListEventsQueryDto, user?: AuthenticatedUser) {
     const page = query.page ?? 1;
     const size = query.size ?? 10;
+
+    const isAdmin = user?.role === 'ADMIN';
+    const isOrganizer = user?.role === 'ORGANIZER';
 
     const { items, totalItems } = await this.eventsRepository.findPaginated({
       page,
       size,
       status: query.status,
       search: query.search?.trim() || undefined,
+      publishedOnly: !isAdmin && !isOrganizer,
+      visibleOrganizerId: isOrganizer ? user.id : undefined,
     });
 
     const totalPage = totalItems === 0 ? 0 : Math.ceil(totalItems / size);
@@ -59,9 +68,17 @@ export class EventsService {
     };
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, user?: AuthenticatedUser) {
     const event = await this.eventsRepository.findById(id);
     if (!event) {
+      throw new NotFoundException('Event not found');
+    }
+
+    if (
+      event.status !== 'PUBLISHED' &&
+      user?.role !== 'ADMIN' &&
+      event.organizerId !== user?.id
+    ) {
       throw new NotFoundException('Event not found');
     }
 
@@ -69,7 +86,10 @@ export class EventsService {
   }
 
   async update(id: string, user: AuthenticatedUser, dto: UpdateEventDto) {
-    const existing = await this.findOne(id);
+    const existing = await this.eventsRepository.findById(id);
+    if (!existing) {
+      throw new NotFoundException('Event not found');
+    }
     this.assertCanManage(existing.organizerId, user);
 
     const startAt = dto.startAt ? new Date(dto.startAt) : existing.startAt;
@@ -92,11 +112,15 @@ export class EventsService {
   }
 
   async remove(id: string, user: AuthenticatedUser) {
-    const existing = await this.findOne(id);
+    const existing = await this.eventsRepository.findById(id);
+    if (!existing) {
+      throw new NotFoundException('Event not found');
+    }
     this.assertCanManage(existing.organizerId, user);
 
     try {
       await this.eventsRepository.deleteById(id);
+      await this.cacheService.invalidateEventDashboard(id);
       return { id };
     } catch (err) {
       if (hasPgCode(err, '23503')) {

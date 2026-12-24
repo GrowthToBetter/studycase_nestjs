@@ -72,11 +72,11 @@ Response Body Error (422):
 }
 ```
 
-## Pay / Confirm Order API
+## Pay / Confirm Order API (Admin Override)
 Endpoint: POST /api/orders/:id/pay
 Headers:
 Authorization - Bearer <token>
-Role: ATTENDEE (owner), ORGANIZER, ADMIN
+Role: ADMIN (automated payment confirmations must use `POST /api/orders/webhook/payment`)
 Request Body:
 ```json
 {
@@ -99,7 +99,7 @@ Response Body Success:
   "message": "Order paid and confirmed successfully"
 }
 ```
-Response Body Error (403 / 404 / 409):
+Response Body Error (403 / 404 / 409 / 422):
 ```json
 {
   "status": 409,
@@ -108,10 +108,40 @@ Response Body Error (403 / 404 / 409):
 }
 ```
 
+## Payment Webhook API (HMAC-SHA256)
+Endpoint: POST /api/orders/webhook/payment
+Headers:
+X-Webhook-Timestamp - <unix_epoch_seconds> (accepted within ±300s replay window)
+X-Webhook-Signature - HMAC-SHA256 hex digest of "<X-Webhook-Timestamp>.<rawBody>"
+Request Body:
+```json
+{
+  "orderId": "990e8400-e29b-41d4-a716-446655440001",
+  "paymentMethod": "QRIS",
+  "paymentReference": "WH-PAY-20261224-0001"
+}
+```
+Response Body Success (200):
+```json
+{
+  "status": 200,
+  "data": {
+    "id": "990e8400-e29b-41d4-a716-446655440001",
+    "orderCode": "ORD-20261211-0001",
+    "status": "PAID",
+    "totalAmount": 3000000,
+    "paidAt": "2026-12-11T08:35:00.000Z",
+    "updatedAt": "2026-12-11T08:35:00.000Z"
+  },
+  "message": "Order paid and confirmed via webhook"
+}
+```
+
 ## List Orders API
 Endpoint: GET /api/orders
 Headers:
 Authorization - Bearer <token>
+Role: ATTENDEE (own orders), ORGANIZER (own events), ADMIN
 Query Params:
 - page (optional, default: 1)
 - size (optional, default: 10)

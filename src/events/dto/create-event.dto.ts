@@ -7,12 +7,14 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
+import { Trim } from '../../common/decorators/trim.decorator';
 import { eventStatusEnum } from '../../database/schema';
 
 export type EventStatus = (typeof eventStatusEnum.enumValues)[number];
 
 export class CreateEventDto {
   @ApiProperty({ example: 'Jakarta Tech Conference 2026', maxLength: 255 })
+  @Trim()
   @IsString()
   @IsNotEmpty()
   @MaxLength(255)
@@ -26,6 +28,7 @@ export class CreateEventDto {
   description?: string;
 
   @ApiProperty({ example: 'Jakarta Convention Center', maxLength: 255 })
+  @Trim()
   @IsString()
   @IsNotEmpty()
   @MaxLength(255)

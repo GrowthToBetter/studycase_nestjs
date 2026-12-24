@@ -27,7 +27,7 @@ import { DashboardService } from './dashboard.service';
 @ApiTags('Dashboard')
 @Controller('events/:eventId/dashboard')
 @UseGuards(AuthGuard, RolesGuard)
-@Roles('ADMIN', 'ORGANIZER', 'STAFF')
+@Roles('ADMIN', 'ORGANIZER')
 @ApiBearerAuth()
 export class DashboardController {
   constructor(private readonly dashboardService: DashboardService) {}

@@ -4,13 +4,14 @@
 Endpoint: POST /api/checkins/scan
 Headers:
 Authorization - Bearer <token>
-Role: ADMIN, ORGANIZER, STAFF
+Role: ADMIN, ORGANIZER (event owner), STAFF / GATE_STAFF (must be assigned to gate — fail-closed)
+Note: Signed `qrPayload` (HMAC-SHA256) is required for non-ADMIN scanners; `ticketCode` alone is ADMIN manual override only. Event must be `PUBLISHED`.
 Request Body:
 ```json
 {
   "eventId": "660e8400-e29b-41d4-a716-446655440001",
   "gateId": "880e8400-e29b-41d4-a716-446655440001",
-  "ticketCode": "TKT-20261211-VIP-0001"
+  "qrPayload": "TKT-20261211-VIP-0001.a1b2c3d4e5f6..."
 }
 ```
 Response Body Success:
@@ -60,12 +61,12 @@ Response Body Error (422 — Invalid Business State):
 Endpoint: GET /api/checkins/logs
 Headers:
 Authorization - Bearer <token>
-Role: ADMIN, ORGANIZER, STAFF
+Role: ADMIN, ORGANIZER (own events), STAFF / GATE_STAFF (assigned gates only)
 Query Params:
 - page (optional, default: 1)
 - size (optional, default: 10)
 - eventId (optional: uuid)
-- status (optional: SUCCESS | ALREADY_CHECKED_IN | INVALID_TICKET | TICKET_CANCELLED | WRONG_EVENT | GATE_INACTIVE)
+- status (optional: SUCCESS | ALREADY_CHECKED_IN | INVALID_TICKET | INVALID_QR | TICKET_CANCELLED | TICKET_REVOKED | WRONG_EVENT | WRONG_GATE | GATE_INACTIVE)
 - tierId (optional: uuid)
 - gateId (optional: uuid)
 - startDate (optional: ISO 8601 date-time)

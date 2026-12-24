@@ -4,6 +4,7 @@ import { eventTicketSchema } from './pg-schema';
 export const userRoleEnum = eventTicketSchema.enum('user_role', [
   'ADMIN',
   'ORGANIZER',
+  'GATE_STAFF',
   'STAFF',
   'ATTENDEE',
 ]);
@@ -16,7 +17,6 @@ export const users = eventTicketSchema.table(
     email: varchar('email', { length: 255 }).notNull(),
     password: varchar('password', { length: 255 }).notNull(),
     role: userRoleEnum('role').default('ATTENDEE').notNull(),
-    token: varchar('token', { length: 512 }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -25,8 +25,5 @@ export const users = eventTicketSchema.table(
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (table) => [
-    uniqueIndex('uq_users_email').on(table.email),
-    uniqueIndex('uq_users_token').on(table.token),
-  ],
+  (table) => [uniqueIndex('uq_users_email').on(table.email)],
 );

@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -14,7 +15,9 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import {
+  AuthenticatedRequest,
   AuthenticatedUser,
   CurrentUser,
 } from '../common/decorators/auth.decorators';
@@ -55,6 +58,7 @@ export class AuthController {
   }
 
   @Post('login')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Login user and issue bearer token' })
   @ApiResponse({ status: 200, description: 'Login successful' })
@@ -74,6 +78,7 @@ export class AuthController {
   }
 
   @Post('refresh')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Rotate refresh token and issue new access token' })
   @ApiResponse({ status: 200, description: 'Token refreshed successfully' })
@@ -103,8 +108,11 @@ export class AuthController {
     description: 'Unauthorized',
     type: ErrorResponseDto,
   })
-  async logout(@CurrentUser() user: AuthenticatedUser) {
-    const data = await this.authService.logout(user);
+  async logout(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    const data = await this.authService.logout(user, req.accessTokenHash);
     return ok(data, 'Logout successful', HttpStatus.OK);
   }
 

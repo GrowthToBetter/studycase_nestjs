@@ -26,15 +26,30 @@ export class EventsRepository {
     size: number;
     status?: EventStatus;
     search?: string;
+    publishedOnly?: boolean;
+    visibleOrganizerId?: string;
   }) {
     const offset = (params.page - 1) * params.size;
     const conditions: SQL[] = [];
+
+    if (params.publishedOnly) {
+      conditions.push(eq(events.status, 'PUBLISHED'));
+    } else if (params.visibleOrganizerId) {
+      const visibilityCond = or(
+        eq(events.status, 'PUBLISHED'),
+        eq(events.organizerId, params.visibleOrganizerId),
+      );
+      if (visibilityCond) {
+        conditions.push(visibilityCond);
+      }
+    }
 
     if (params.status) {
       conditions.push(eq(events.status, params.status));
     }
     if (params.search) {
-      const pattern = `%${params.search}%`;
+      const escaped = params.search.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+      const pattern = `%${escaped}%`;
       const searchCond = or(
         ilike(events.title, pattern),
         ilike(events.venue, pattern),

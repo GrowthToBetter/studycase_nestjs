@@ -4,14 +4,15 @@
 Endpoint: GET /api/events/:eventId/dashboard
 Headers:
 Authorization - Bearer <token>
-Role: ADMIN, ORGANIZER, STAFF
+Role: ADMIN, ORGANIZER (event owner)
 
 Caching Strategy:
-- Cached in Redis under key `dashboard:event:{eventId}` (with TTL).
+- Cached in Redis under key `dashboard:event:{eventId}` (with TTL and single-flight cache stampede protection).
 - Cache is automatically invalidated on:
   - New order / booking (`POST /api/orders`)
   - Order payment, cancellation, or expiration
   - Successful ticket check-in (`POST /api/checkins/scan`)
+  - Ticket tier or gate create/update/delete, or event deletion
 
 Response Body Success:
 ```json

@@ -3,9 +3,13 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { and, count, desc, eq, exists, gte, lte, SQL } from 'drizzle-orm';
-import { UserRole } from '../common/decorators/auth.decorators';
+import {
+  isGateStaffRole,
+  UserRole,
+} from '../common/decorators/auth.decorators';
 import { verifyQrPayload } from '../common/utils/crypto.util';
 import { DRIZZLE, DrizzleDB } from '../database/database.module';
 import {
@@ -61,7 +65,11 @@ export class CheckinsRepository {
   }): Promise<ScanAtomicResult> {
     return this.db.transaction(async (tx) => {
       const [event] = await tx
-        .select({ id: events.id, organizerId: events.organizerId })
+        .select({
+          id: events.id,
+          organizerId: events.organizerId,
+          status: events.status,
+        })
         .from(events)
         .where(eq(events.id, params.eventId))
         .limit(1);
@@ -79,6 +87,12 @@ export class CheckinsRepository {
         );
       }
 
+      if (event.status !== 'PUBLISHED') {
+        throw new UnprocessableEntityException(
+          'Event is not open for check-in',
+        );
+      }
+
       const [gate] = await tx
         .select({ id: gates.id, name: gates.name, isActive: gates.isActive })
         .from(gates)
@@ -91,16 +105,19 @@ export class CheckinsRepository {
         throw new NotFoundException('Gate not found for this event');
       }
 
-      if (params.scannerRole === 'STAFF') {
-        const assignedStaff = await tx
+      if (isGateStaffRole(params.scannerRole)) {
+        const [assignment] = await tx
           .select({ staffId: gateStaffAssignments.staffId })
           .from(gateStaffAssignments)
-          .where(eq(gateStaffAssignments.gateId, params.gateId));
+          .where(
+            and(
+              eq(gateStaffAssignments.gateId, params.gateId),
+              eq(gateStaffAssignments.staffId, params.scannedBy),
+            ),
+          )
+          .limit(1);
 
-        if (
-          assignedStaff.length > 0 &&
-          !assignedStaff.some((s) => s.staffId === params.scannedBy)
-        ) {
+        if (!assignment) {
           throw new ForbiddenException(
             'Forbidden: you are not assigned to this gate',
           );
@@ -155,24 +172,32 @@ export class CheckinsRepository {
         }
       }
 
-      const [ticket] = await tx
-        .select()
-        .from(tickets)
-        .where(eq(tickets.ticketCode, resolvedTicketCode))
-        .for('update');
-
       if (!gate.isActive) {
+        const [ticketMeta] = resolvedTicketCode
+          ? await tx
+              .select({ id: tickets.id, ticketTierId: tickets.ticketTierId })
+              .from(tickets)
+              .where(eq(tickets.ticketCode, resolvedTicketCode))
+              .limit(1)
+          : [];
+
         await writeLog(
           'GATE_INACTIVE',
           'Gate is currently inactive',
-          ticket?.id ?? null,
-          ticket?.ticketTierId ?? null,
+          ticketMeta?.id ?? null,
+          ticketMeta?.ticketTierId ?? null,
         );
         return {
           outcome: 'GATE_INACTIVE',
           message: 'Gate is currently inactive',
         };
       }
+
+      const [ticket] = await tx
+        .select()
+        .from(tickets)
+        .where(eq(tickets.ticketCode, resolvedTicketCode))
+        .for('update');
 
       if (!ticket) {
         await writeLog('INVALID_TICKET', 'Ticket code not found', null, null);
@@ -305,6 +330,7 @@ export class CheckinsRepository {
     page: number;
     size: number;
     organizerId?: string;
+    staffId?: string;
     eventId?: string;
     status?: CheckinStatus;
     tierId?: string;
@@ -325,6 +351,21 @@ export class CheckinsRepository {
               and(
                 eq(events.id, checkinAuditLogs.eventId),
                 eq(events.organizerId, params.organizerId),
+              ),
+            ),
+        ),
+      );
+    }
+    if (params.staffId) {
+      conditions.push(
+        exists(
+          this.db
+            .select({ gateId: gateStaffAssignments.gateId })
+            .from(gateStaffAssignments)
+            .where(
+              and(
+                eq(gateStaffAssignments.gateId, checkinAuditLogs.gateId),
+                eq(gateStaffAssignments.staffId, params.staffId),
               ),
             ),
         ),

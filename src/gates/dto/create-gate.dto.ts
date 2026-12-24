@@ -6,15 +6,18 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
+import { Trim } from '../../common/decorators/trim.decorator';
 
 export class CreateGateDto {
   @ApiProperty({ example: 'VIP Main Entrance', maxLength: 100 })
+  @Trim()
   @IsString()
   @IsNotEmpty()
   @MaxLength(100)
   name: string;
 
   @ApiProperty({ example: 'GATE-VIP-1', maxLength: 50 })
+  @Trim()
   @IsString()
   @IsNotEmpty()
   @MaxLength(50)

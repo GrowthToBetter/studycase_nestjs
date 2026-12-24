@@ -217,5 +217,33 @@ describe('Waitlist API (e2e)', () => {
     expect(
       (w2List.body as ApiBody<Array<{ status: string }>>).data[0].status,
     ).toBe('WAITING');
+
+    // Re-sell out the tier (Waiter 1 buys the released ticket), then organizer increases totalQuota -> notifies Waiter 2
+    await request(app.getHttpServer())
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${waiter1Token}`)
+      .set('Idempotency-Key', `wl-rebuy-${runId}`)
+      .send({ eventId, items: [{ ticketTierId: tierId, quantity: 1 }] })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .patch(`/api/events/${eventId}/tiers/${tierId}`)
+      .set('Authorization', `Bearer ${organizerToken}`)
+      .send({ totalQuota: 2 })
+      .expect(200);
+
+    let w2Status = 'WAITING';
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const res = await request(app.getHttpServer())
+        .get('/api/waitlist')
+        .set('Authorization', `Bearer ${waiter2Token}`)
+        .query({ eventId, tierId })
+        .expect(200);
+      w2Status = (res.body as ApiBody<Array<{ status: string }>>).data[0]
+        ?.status;
+      if (w2Status === 'NOTIFIED') break;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    expect(w2Status).toBe('NOTIFIED');
   });
 });
